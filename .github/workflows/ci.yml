@@ -19,6 +19,13 @@ jobs:
       # The system Python, because that is what the command runs on.
       - run: /usr/bin/python3 -m unittest discover tests
 
+  android-logic:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - run: ./gradlew :logic:test
+        working-directory: mobile/android
+
   lint:
     runs-on: ubuntu-24.04
     steps:
