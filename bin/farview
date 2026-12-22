@@ -8,13 +8,16 @@ from __future__ import annotations
 
 import argparse
 import configparser
+import hashlib
 import json
 import os
 import re
 import shutil
 import socket
+import ssl
 import subprocess
 import sys
+import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -26,6 +29,12 @@ DEFAULT_PORTS = {"rdp": 3389, "vnc": 5900}
 REQUIRED_FIELDS = ("id", "name", "protocol", "host", "username", "password")
 REACH_TIMEOUT_SECONDS = 3
 SECTION = "remmina"
+
+# The first message of RDP, asking for TLS with a login before the desktop (NLA).
+RDP_HELLO = bytes.fromhex("030000130ee000000000000100080003000000")
+RDP_AGREED = 2
+RDP_TRIES = 4
+RDP_RETRY_SECONDS = 0.5
 
 # Only for a new profile: Remmina saves the user's own choices over them.
 WINDOW_DEFAULTS = {
@@ -118,6 +127,13 @@ def write_profile(machine: dict) -> Path:
     return path
 
 
+def not_answering(machine: dict) -> FarviewError:
+    return FarviewError(
+        f"{machine['name']} is not answering. "
+        "Check that it is on, awake and connected to the network."
+    )
+
+
 def open_window(machine: dict, fullscreen: bool) -> None:
     remmina = shutil.which("remmina")
     if not remmina:
@@ -125,10 +141,7 @@ def open_window(machine: dict, fullscreen: bool) -> None:
             "Remmina is not installed. Install it with its RDP and VNC plugins; see README.md."
         )
     if not is_reachable(machine):
-        raise FarviewError(
-            f"{machine['name']} is not answering. "
-            "Check that it is on, awake and connected to the network."
-        )
+        raise not_answering(machine)
 
     profile = write_profile(machine)
     # Through standard input, because any program can read another's arguments. Remmina
@@ -155,21 +168,102 @@ def open_window(machine: dict, fullscreen: bool) -> None:
     )
 
 
+def certificate_of(machine: dict) -> str:
+    """The SHA-256 fingerprint of the certificate the computer shows, as "ab:cd:..."."""
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+    context.check_hostname = False
+    context.verify_mode = ssl.CERT_NONE  # it signs its own; the phone compares the fingerprint
+    # GNOME turns away whoever comes right after another connection, so this tries again.
+    for _ in range(RDP_TRIES):
+        try:
+            address = (machine["host"], port_of(machine))
+            connection = socket.create_connection(address, REACH_TIMEOUT_SECONDS)
+        except OSError:
+            raise not_answering(machine) from None
+        with connection:
+            try:
+                connection.sendall(RDP_HELLO)
+                answer = connection.recv(len(RDP_HELLO))
+                if len(answer) == len(RDP_HELLO) and answer[11] == RDP_AGREED:
+                    with context.wrap_socket(connection) as secure:
+                        certificate = secure.getpeercert(binary_form=True)
+                    return hashlib.sha256(certificate).digest().hex(":")
+            except OSError:
+                pass
+        time.sleep(RDP_RETRY_SECONDS)
+    raise FarviewError(f"{machine['name']} did not show its certificate. Is RDP set up on it?")
+
+
+def addresses_of(host: str) -> list[str]:
+    """The phone may not know a name that this computer knows, so the number goes along."""
+    number = socket.gethostbyname(host)
+    return [host] if number == host or number.startswith("127.") else [host, number]
+
+
+def show_pairing_code(machine: dict) -> None:
+    if machine["protocol"] != "rdp":
+        raise FarviewError("The phone app only controls computers over RDP for now.")
+    qrencode = shutil.which("qrencode")
+    if not qrencode:
+        raise FarviewError("qrencode is not installed. On Debian: sudo apt install qrencode")
+
+    pairing = {
+        "farview": 1,
+        "name": machine["name"],
+        "hosts": addresses_of(machine["host"]),
+        "port": port_of(machine),
+        "username": machine["username"],
+        "password": machine["password"],
+        "certificate": certificate_of(machine),
+    }
+    if machine.get("keyboard"):
+        pairing["keyboard"] = machine["keyboard"]
+    code = subprocess.run(
+        [qrencode, "-t", "ANSIUTF8", "-l", "L", "-m", "2"],
+        input=json.dumps(pairing, ensure_ascii=False, separators=(",", ":")),
+        text=True,
+        capture_output=True,
+    )
+    if code.returncode != 0:
+        raise FarviewError(f"qrencode failed: {code.stderr.strip()}")
+
+    if not (sys.stdin.isatty() and sys.stdout.isatty()):
+        print(code.stdout)
+        return
+    # The code holds the password, so it goes on the second screen of the terminal, which
+    # leaves nothing behind to scroll back to.
+    print(f"\033[?1049h\033[H{code.stdout}")
+    try:
+        input(f"Scan this in the farview app to add {machine['name']}. Then press Enter. ")
+    except (EOFError, KeyboardInterrupt):
+        pass
+    finally:
+        print("\033[?1049l", end="", flush=True)
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(prog="farview", description=__doc__.split("\n")[0])
     parser.add_argument("computer", nargs="?", help="which one to open; lists them if left out")
     parser.add_argument("-f", "--fullscreen", action="store_true", help="open in full screen")
+    parser.add_argument(
+        "-p", "--pair", action="store_true", help="show the code that adds it to the phone app"
+    )
     arguments = parser.parse_args()
 
     machines = load_machines()
     if not arguments.computer:
+        if arguments.pair:
+            raise FarviewError("Say which computer to pair, such as: farview --pair laptop")
         list_machines(machines)
         return
     machine = next((each for each in machines if each["id"] == arguments.computer), None)
     if not machine:
         known = ", ".join(each["id"] for each in machines)
         raise FarviewError(f"There is no computer called {arguments.computer}. Known: {known}")
-    open_window(machine, arguments.fullscreen)
+    if arguments.pair:
+        show_pairing_code(machine)
+    else:
+        open_window(machine, arguments.fullscreen)
 
 
 if __name__ == "__main__":

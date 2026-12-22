@@ -5,7 +5,8 @@
     "protocol": "rdp",
     "host": "100.64.0.10",
     "username": "farview",
-    "password": "the password given to hosts/setup-gnome.sh"
+    "password": "the password given to hosts/setup-gnome.sh",
+    "keyboard": "us"
   },
   {
     "id": "mac",

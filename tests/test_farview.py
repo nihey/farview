@@ -1,11 +1,14 @@
 """Runs the real command against a fake Remmina. Needs only the standard library."""
 
+import hashlib
 import json
 import os
 import re
 import socket
+import ssl
 import subprocess
 import tempfile
+import threading
 import time
 import unittest
 from pathlib import Path
@@ -18,10 +21,16 @@ PATH=/usr/bin:/bin
 echo "$*" >> "$LOG.args"
 case "$*" in *--update-profile*) cat >> "$LOG.stdin" ;; esac
 """
+FAKE_QRENCODE = """#!/bin/sh
+PATH=/usr/bin:/bin
+echo "$*" > "$LOG.qr-args"
+cat > "$LOG.qr"
+echo THE-CODE
+"""
 SECRET = "machine-secret"
 
 
-class FarviewTest(unittest.TestCase):
+class FarviewCase(unittest.TestCase):
     def setUp(self) -> None:
         folder = tempfile.TemporaryDirectory(prefix="farview-test-")
         self.addCleanup(folder.cleanup)
@@ -92,6 +101,8 @@ class FarviewTest(unittest.TestCase):
         self.assertNotIn(SECRET, result.stderr)
         self.assertNotIn(" -c ", self.logged("args"))
 
+
+class FarviewTest(FarviewCase):
     def test_lists_the_computers_and_which_ones_answer(self) -> None:
         result = self.farview()
         self.assertEqual(result.returncode, 0)
@@ -164,6 +175,114 @@ class FarviewTest(unittest.TestCase):
 
         (self.dir / "remmina").unlink()
         self.assert_refused(self.farview("linux"), "Remmina is not installed")
+
+
+class PairTest(FarviewCase):
+    def setUp(self) -> None:
+        super().setUp()
+        path = self.dir / "qrencode"
+        path.write_text(FAKE_QRENCODE)
+        path.chmod(0o755)
+        self.turned_away = 0
+        self.certificate = self.answer_like_a_computer()
+
+    def answer_like_a_computer(self) -> bytes:
+        """The start of RDP: agree on TLS, then show a certificate."""
+        key, certificate = self.dir / "key.pem", self.dir / "certificate.pem"
+        subprocess.run(
+            [
+                "openssl",
+                "req",
+                "-x509",
+                "-newkey",
+                "ec",
+                "-pkeyopt",
+                "ec_paramgen_curve:prime256v1",
+                "-nodes",
+                "-subj",
+                "/CN=test",
+            ]
+            + ["-keyout", key, "-out", certificate],
+            check=True,
+            capture_output=True,
+        )
+        context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        context.load_cert_chain(certificate, key)
+
+        def serve() -> None:
+            while True:
+                try:
+                    client, _ = self.host.accept()
+                except OSError:
+                    return
+                with client:
+                    if len(client.recv(64)) < 19:
+                        continue
+                    if self.turned_away:
+                        self.turned_away -= 1
+                        continue
+                    client.sendall(bytes.fromhex("030000130ed000001234000200080002000000"))
+                    try:
+                        with context.wrap_socket(client, server_side=True) as secure:
+                            secure.recv(1)
+                    except OSError:
+                        pass
+
+        threading.Thread(target=serve, daemon=True).start()
+        return ssl.PEM_cert_to_DER_cert(certificate.read_text())
+
+    def test_shows_a_code_with_all_the_phone_needs(self) -> None:
+        self.write_machines(self.machine("linux", keyboard="br"))
+        result = self.farview("--pair", "linux")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("THE-CODE", result.stdout)
+        fingerprint = hashlib.sha256(self.certificate).hexdigest()
+        self.assertEqual(
+            json.loads((self.dir / "log.qr").read_text()),
+            {
+                "farview": 1,
+                "name": "LINUX",
+                "hosts": ["127.0.0.1"],
+                "port": self.port,
+                "username": "user",
+                "password": SECRET,
+                "keyboard": "br",
+                "certificate": re.sub("(..)(?=.)", r"\1:", fingerprint),
+            },
+        )
+
+    def test_tries_again_when_turned_away(self) -> None:
+        """GNOME does that to whoever comes right after another connection."""
+        self.turned_away = 2
+        result = self.farview("--pair", "linux")
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_gives_up_on_a_computer_without_rdp(self) -> None:
+        self.turned_away = 99
+        self.assert_refused(self.farview("--pair", "linux"), "did not show its certificate")
+
+    def test_leaves_out_an_unknown_keyboard(self) -> None:
+        self.farview("--pair", "linux")
+        self.assertNotIn("keyboard", json.loads((self.dir / "log.qr").read_text()))
+
+    def test_hides_the_password_from_other_programs(self) -> None:
+        result = self.farview("--pair", "linux")
+        self.assertNotIn(SECRET, (self.dir / "log.qr-args").read_text())
+        self.assertNotIn(SECRET, result.stdout + result.stderr)
+
+    def test_opens_no_window(self) -> None:
+        self.farview("--pair", "linux")
+        self.assertFalse((self.dir / "log.args").exists())
+
+    def test_explains_what_stops_it(self) -> None:
+        for computer, reason in (("mac", "RDP"), ("off", "not answering"), (None, "which")):
+            with self.subTest(computer=computer):
+                result = self.farview("--pair", *([computer] if computer else []))
+                self.assertEqual(result.returncode, 1, result)
+                self.assertIn(reason, result.stderr)
+                self.assertNotIn("Traceback", result.stderr)
+        (self.dir / "qrencode").unlink()
+        self.assertIn("qrencode is not installed", self.farview("--pair", "linux").stderr)
 
 
 if __name__ == "__main__":
