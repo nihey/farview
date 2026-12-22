@@ -1,0 +1,4 @@
+#include "Config.xcconfig"
+
+PRODUCT_BUNDLE_IDENTIFIER = $(FARVIEW_ID).uitests
+TEST_TARGET_NAME = Farview

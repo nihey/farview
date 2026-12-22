@@ -1,0 +1,269 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 77;
+	objects = {
+
+/* Begin PBXBuildFile section */
+		FA0000000000000000000001 /* farview.c in Sources */ = {isa = PBXBuildFile; fileRef = FA0000000000000000000002 /* farview.c */; };
+		FA0000000000000000000003 /* keymaps.c in Sources */ = {isa = PBXBuildFile; fileRef = FA0000000000000000000004 /* keymaps.c */; };
+/* End PBXBuildFile section */
+
+/* Begin PBXContainerItemProxy section */
+		FA0000000000000000000005 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = FA0000000000000000000006 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = FA0000000000000000000007;
+			remoteInfo = Farview;
+		};
+/* End PBXContainerItemProxy section */
+
+/* Begin PBXFileReference section */
+		FA0000000000000000000008 /* App.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = App.xcconfig; sourceTree = "<group>"; };
+		FA0000000000000000000009 /* Config.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Config.xcconfig; sourceTree = "<group>"; };
+		FA000000000000000000000A /* UITests.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = UITests.xcconfig; sourceTree = "<group>"; };
+		FA000000000000000000000B /* Farview.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Farview.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		FA000000000000000000000C /* FarviewUITests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = FarviewUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		FA0000000000000000000002 /* farview.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; path = farview.c; sourceTree = "<group>"; };
+		FA000000000000000000000D /* farview.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = farview.h; sourceTree = "<group>"; };
+		FA0000000000000000000004 /* keymaps.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; path = keymaps.c; sourceTree = "<group>"; };
+/* End PBXFileReference section */
+
+/* Begin PBXFileSystemSynchronizedRootGroup section */
+		FA000000000000000000000E /* App */ = {isa = PBXFileSystemSynchronizedRootGroup; path = App; sourceTree = "<group>"; };
+		FA000000000000000000000F /* Logic */ = {isa = PBXFileSystemSynchronizedRootGroup; name = Logic; path = Logic/Sources; sourceTree = "<group>"; };
+		FA0000000000000000000010 /* UITests */ = {isa = PBXFileSystemSynchronizedRootGroup; path = UITests; sourceTree = "<group>"; };
+/* End PBXFileSystemSynchronizedRootGroup section */
+
+/* Begin PBXGroup section */
+		FA0000000000000000000011 = {
+			isa = PBXGroup;
+			children = (
+				FA000000000000000000000E /* App */,
+				FA000000000000000000000F /* Logic */,
+				FA0000000000000000000012 /* core */,
+				FA0000000000000000000010 /* UITests */,
+				FA0000000000000000000008 /* App.xcconfig */,
+				FA0000000000000000000009 /* Config.xcconfig */,
+				FA000000000000000000000A /* UITests.xcconfig */,
+				FA0000000000000000000013 /* Products */,
+			);
+			sourceTree = "<group>";
+		};
+		FA0000000000000000000012 /* core */ = {
+			isa = PBXGroup;
+			children = (
+				FA0000000000000000000002 /* farview.c */,
+				FA000000000000000000000D /* farview.h */,
+				FA0000000000000000000004 /* keymaps.c */,
+			);
+			name = core;
+			path = ../core;
+			sourceTree = "<group>";
+		};
+		FA0000000000000000000013 /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				FA000000000000000000000B /* Farview.app */,
+				FA000000000000000000000C /* FarviewUITests.xctest */,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		FA0000000000000000000007 /* Farview */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = FA0000000000000000000014 /* Build configuration list for PBXNativeTarget "Farview" */;
+			buildPhases = (
+				FA0000000000000000000015 /* Sources */,
+				FAF000000000000000000002 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			fileSystemSynchronizedGroups = (
+				FA000000000000000000000E /* App */,
+				FA000000000000000000000F /* Logic */,
+			);
+			name = Farview;
+			productName = Farview;
+			productReference = FA000000000000000000000B /* Farview.app */;
+			productType = "com.apple.product-type.application";
+		};
+		FA0000000000000000000016 /* FarviewUITests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = FA0000000000000000000017 /* Build configuration list for PBXNativeTarget "FarviewUITests" */;
+			buildPhases = (
+				FAF000000000000000000001 /* Sources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				FA0000000000000000000018 /* PBXTargetDependency */,
+			);
+			fileSystemSynchronizedGroups = (
+				FA0000000000000000000010 /* UITests */,
+			);
+			name = FarviewUITests;
+			productName = FarviewUITests;
+			productReference = FA000000000000000000000C /* FarviewUITests.xctest */;
+			productType = "com.apple.product-type.bundle.ui-testing";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		FA0000000000000000000006 /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+				BuildIndependentTargetsInParallel = 1;
+				LastUpgradeCheck = 2660;
+				TargetAttributes = {
+					FA0000000000000000000016 = {
+						TestTargetID = FA0000000000000000000007;
+					};
+				};
+			};
+			buildConfigurationList = FA0000000000000000000019 /* Build configuration list for PBXProject "Farview" */;
+			developmentRegion = en;
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				en,
+				Base,
+			);
+			mainGroup = FA0000000000000000000011;
+			preferredProjectObjectVersion = 77;
+			productRefGroup = FA0000000000000000000013 /* Products */;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				FA0000000000000000000007 /* Farview */,
+				FA0000000000000000000016 /* FarviewUITests */,
+			);
+		};
+/* End PBXProject section */
+
+/* Begin PBXResourcesBuildPhase section */
+		FAF000000000000000000002 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			files = (
+			);
+		};
+/* End PBXResourcesBuildPhase section */
+
+/* Begin PBXSourcesBuildPhase section */
+		FA0000000000000000000015 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			files = (
+				FA0000000000000000000001 /* farview.c in Sources */,
+				FA0000000000000000000003 /* keymaps.c in Sources */,
+			);
+		};
+		FAF000000000000000000001 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			files = (
+			);
+		};
+/* End PBXSourcesBuildPhase section */
+
+/* Begin PBXTargetDependency section */
+		FA0000000000000000000018 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = FA0000000000000000000007 /* Farview */;
+			targetProxy = FA0000000000000000000005 /* PBXContainerItemProxy */;
+		};
+/* End PBXTargetDependency section */
+
+/* Begin XCBuildConfiguration section */
+		FA000000000000000000001A /* Debug */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = FA0000000000000000000009 /* Config.xcconfig */;
+			buildSettings = {
+				DEBUG_INFORMATION_FORMAT = dwarf;
+				ENABLE_TESTABILITY = YES;
+				GCC_OPTIMIZATION_LEVEL = 0;
+				ONLY_ACTIVE_ARCH = YES;
+				SDKROOT = iphoneos;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+			};
+			name = Debug;
+		};
+		FA000000000000000000001B /* Release */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = FA0000000000000000000009 /* Config.xcconfig */;
+			buildSettings = {
+				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+				SDKROOT = iphoneos;
+				SWIFT_COMPILATION_MODE = wholemodule;
+				VALIDATE_PRODUCT = YES;
+			};
+			name = Release;
+		};
+		FA000000000000000000001C /* Debug */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = FA0000000000000000000008 /* App.xcconfig */;
+			buildSettings = {
+			};
+			name = Debug;
+		};
+		FA000000000000000000001D /* Release */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = FA0000000000000000000008 /* App.xcconfig */;
+			buildSettings = {
+			};
+			name = Release;
+		};
+		FA000000000000000000001E /* Debug */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = FA000000000000000000000A /* UITests.xcconfig */;
+			buildSettings = {
+			};
+			name = Debug;
+		};
+		FA000000000000000000001F /* Release */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = FA000000000000000000000A /* UITests.xcconfig */;
+			buildSettings = {
+			};
+			name = Release;
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		FA0000000000000000000019 /* Build configuration list for PBXProject "Farview" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				FA000000000000000000001A /* Debug */,
+				FA000000000000000000001B /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		FA0000000000000000000014 /* Build configuration list for PBXNativeTarget "Farview" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				FA000000000000000000001C /* Debug */,
+				FA000000000000000000001D /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		FA0000000000000000000017 /* Build configuration list for PBXNativeTarget "FarviewUITests" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				FA000000000000000000001E /* Debug */,
+				FA000000000000000000001F /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+/* End XCConfigurationList section */
+	};
+	rootObject = FA0000000000000000000006 /* Project object */;
+}

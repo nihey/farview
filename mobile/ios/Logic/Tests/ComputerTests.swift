@@ -1,0 +1,97 @@
+import XCTest
+
+@testable import FarviewLogic
+
+final class PairingTests: XCTestCase {
+    private let fingerprint = Array(repeating: "ab", count: 32).joined(separator: ":")
+    private var code: String {
+        """
+        {"farview":1,"name":"Linux laptop","hosts":["192.0.2.7","100.64.0.10"],
+         "port":3389,"username":"farview","password":"p\\"1","keyboard":"br","certificate":"\(fingerprint)"}
+        """
+    }
+
+    private func replaced(_ old: String, _ new: String) -> Pairing? {
+        XCTAssertTrue(code.contains(old), old)
+        return Pairing(code: code.replacingOccurrences(of: old, with: new))
+    }
+
+    func testReadsACodeFromTheFarviewCommand() throws {
+        let pairing = try XCTUnwrap(Pairing(code: code))
+        XCTAssertEqual(pairing.name, "Linux laptop")
+        XCTAssertEqual(pairing.hosts, ["192.0.2.7", "100.64.0.10"])
+        XCTAssertEqual(pairing.port, 3389)
+        XCTAssertEqual(pairing.username, "farview")
+        XCTAssertEqual(pairing.password, "p\"1")
+        XCTAssertEqual(pairing.keyboard, "br")
+        XCTAssertEqual(pairing.certificate, fingerprint)
+    }
+
+    func testKeyboardPortAndCertificateCanBeLeftOut() throws {
+        let short = #"{"farview":1,"name":"A","hosts":["192.0.2.7"],"username":"u","password":"p"}"#
+        let pairing = try XCTUnwrap(Pairing(code: short))
+        XCTAssertEqual(pairing.port, 3389)
+        XCTAssertNil(pairing.keyboard)
+        XCTAssertNil(pairing.certificate)
+    }
+
+    func testOtherCodesAreNotOurs() {
+        for other in ["https://example.com", "{}", "", "[1]"] { XCTAssertNil(Pairing(code: other), other) }
+        XCTAssertNil(replaced(#""farview":1"#, #""farview":2"#))
+    }
+
+    func testBrokenValuesAreRefused() {
+        XCTAssertNil(replaced("3389", "0"))
+        XCTAssertNil(replaced("3389", "70000"))
+        XCTAssertNil(replaced(#"["192.0.2.7","100.64.0.10"]"#, "[]"))
+        XCTAssertNil(replaced(#"["192.0.2.7","100.64.0.10"]"#, #"[" "]"#))
+        XCTAssertNil(replaced(fingerprint, "ab:cd"))
+    }
+
+    func testBecomesAComputer() throws {
+        let computer = Computer(try XCTUnwrap(Pairing(code: code)), known: [], country: "US")
+        XCTAssertEqual(computer.name, "Linux laptop")
+        XCTAssertEqual(computer.keyboard, "br")
+        XCTAssertEqual(computer.certificate, fingerprint)
+    }
+
+    func testScanningAComputerAgainUpdatesIt() throws {
+        let pairing = try XCTUnwrap(Pairing(code: code))
+        let same = Computer(name: "Old", hosts: ["100.64.0.10"], username: "old")
+        var other = same
+        other.id = UUID()
+        other.port = 3390
+        XCTAssertEqual(Computer(pairing, known: [other, same], country: "US").id, same.id)
+        XCTAssertNotEqual(Computer(pairing, known: [other], country: "US").id, other.id)
+    }
+
+    func testAnUnknownKeyboardFallsBackToTheOneOfTheCountry() throws {
+        let pairing = try XCTUnwrap(replaced(#""br""#, #""xx""#))
+        XCTAssertEqual(Computer(pairing, known: [], country: "DE").keyboard, "de")
+        XCTAssertEqual(Computer(pairing, known: [], country: "JP").keyboard, "us")
+    }
+}
+
+final class ComputerTests: XCTestCase {
+    func testFindsTheAddressesInWhatWasTyped() {
+        XCTAssertEqual(
+            hosts(in: " 192.0.2.7, office.example;100.64.0.10\n"),
+            ["192.0.2.7", "office.example", "100.64.0.10"])
+        XCTAssertEqual(hosts(in: " , "), [])
+    }
+
+    func testComparesCertificates() {
+        XCTAssertEqual(Trust(accepted: nil, offered: "ab"), .new)
+        XCTAssertEqual(Trust(accepted: "AB:CD", offered: "ab:cd"), .known)
+        XCTAssertEqual(Trust(accepted: "ab:cd", offered: "ab:ce"), .changed)
+    }
+
+    func testEveryLayoutOfTheLibraryHasAName() throws {
+        let file = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .appendingPathComponent("../../../core/keymaps.c").standardized
+        let source = try String(contentsOf: file, encoding: .utf8)
+        let table = try XCTUnwrap(source.components(separatedBy: "fv_keymaps[] = {").last)
+        let codes = table.components(separatedBy: "{\"").dropFirst().map { $0.prefix { $0 != "\"" } }
+        XCTAssertEqual(layouts.map(\.code), codes.map(String.init))
+    }
+}
