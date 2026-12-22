@@ -11,6 +11,10 @@ A terminal command that opens one of your own computers in a window. `README.md`
 - `mobile/android/`: the Android app, Kotlin and Compose. `logic/` is plain Kotlin with tests and knows
   nothing of Android: gestures, zoom, typing, pairing, certificate trust. `app/` has the screens, the
   storage and `cpp/bridge.c`, which joins it to the library.
+- `mobile/ios/`: the iPhone app, Swift and SwiftUI. `Logic/` is the same logic as in Android, as a
+  package so that `swift test` runs it on any system; the app compiles its sources itself. `App/` has
+  the screens, the storage and `RemoteSession.swift`, which calls the library. Settings are in the
+  `.xcconfig` files, not in the project.
 - `mobile/tools/`: `test-desktop.sh` runs a private GNOME desktop to test against;
   `make-keymaps.py` writes `core/keymaps.c`.
 
@@ -35,9 +39,22 @@ An earlier version was a web page with a gateway (`guacd`). It was removed on 20
 - For `mobile/android`, `./gradlew :logic:test`, then try the app in an emulator against the private
   desktop (the emulator reaches it at `10.0.2.2`).
 
+- For `mobile/ios`, `swift test --package-path mobile/ios/Logic`. Format with
+  `xcrun swift format -i -r mobile/ios`. The UI test needs the private desktop at port 3389 of the Mac
+  (`ssh -R 3389:127.0.0.1:3390 <mac>`) and a simulator with a face, which must match while it runs:
+
+      xcrun simctl spawn booted notifyutil -s com.apple.BiometricKit.enrollmentChanged 1 \
+        -p com.apple.BiometricKit.enrollmentChanged
+      xcrun simctl spawn booted notifyutil -p com.apple.BiometricKit_Sim.pearl.match
+      TEST_RUNNER_FARVIEW_PASSWORD=... xcodebuild -project mobile/ios/Farview.xcodeproj \
+        -scheme Farview -destination 'platform=iOS Simulator,name=iPhone 17' test
+
+- The two apps should behave the same. A change to the logic or the texts of one goes to the other.
+
 ## The pairing code
 
-`farview <id> --pair` shows it and `Pairing.kt` reads it. Change both together, and the tests of both.
+`farview <id> --pair` shows it, and `Pairing.kt` and `Pairing.swift` read it. Change them together, and
+their tests.
 
     {"farview":1,"name":"Office","hosts":["192.0.2.7","100.64.0.10"],"port":3389,
      "username":"farview","password":"...","keyboard":"br","certificate":"ab:cd:..."}
@@ -63,3 +80,7 @@ first that answers. Scanning a computer it already has, by host and port, update
   Only checking whether the port answers did it no harm (690 times in 45 seconds).
 - FreeRDP needs a home folder; on Android the app sets `HOME` before the library starts.
 - Defining `FARVIEW_LOG` turns on FreeRDP's messages. They can name the computer: never ship it.
+- iOS offers to save any password typed in a form, and would sync it. `EditScreen` empties the field
+  before it closes, which prevents that; `textContentType` did not.
+- OpenSSL keeps the folder it was built in inside the app. Build what you publish in a folder whose
+  path names nobody.

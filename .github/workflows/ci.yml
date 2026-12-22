@@ -26,6 +26,12 @@ jobs:
       - run: ./gradlew :logic:test
         working-directory: mobile/android
 
+  ios-logic:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - run: swift test --package-path mobile/ios/Logic
+
   lint:
     runs-on: ubuntu-24.04
     steps:

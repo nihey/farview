@@ -15,7 +15,7 @@ farview office --pair   # show a code that adds it to the phone app
   screen sharing they already have, RDP on GNOME and VNC on macOS.
 - Connects straight to the computer with [Remmina](https://remmina.org), over your local network or
   [Tailscale](https://tailscale.com).
-- An [Android app](#phone-app) does the same from a phone. The iPhone app is being made.
+- [Native apps](#phone-apps) for Android and iPhone do the same from a phone.
 
 | Computer to control        | Status                                                           |
 | -------------------------- | ---------------------------------------------------------------- |
@@ -76,13 +76,14 @@ It needs Python 3.10 or later at `/usr/bin/python3`, and Remmina from your distr
 Flatpak or Snap. It reads `machines.json` from this folder each time it runs, or the file named in `FARVIEW_MACHINES`.
 Window settings you change in Remmina are kept.
 
-## Phone app
+## Phone apps
 
-A native Android app (8.0 or later) that controls the Linux computers. It connects straight to them,
-so the phone must be on the same network or on the same Tailscale network. macOS is not supported in
-it yet.
+Native apps for Android 8.0 and iOS 16, or later, that control the Linux computers. They connect
+straight to them, so the phone must be on the same network or on the same Tailscale network. macOS is
+not supported in them yet.
 
-There is no download yet. Build it with the Android SDK, NDK 27.1.12297006 and JDK 21:
+There is no download yet. To build the **Android** app you need the Android SDK, NDK 27.1.12297006
+and JDK 21:
 
 ```bash
 export ANDROID_HOME=~/Android/Sdk ANDROID_NDK_HOME=~/Android/Sdk/ndk/27.1.12297006
@@ -90,6 +91,14 @@ mobile/core/build-deps.sh android-arm64    # once; FreeRDP and OpenSSL, takes so
 cd mobile/android
 ./gradlew :app:assembleRelease
 adb install app/build/outputs/apk/release/app-release.apk
+```
+
+To build the **iPhone** app you need a Mac with Xcode 16 or later, CMake and an Apple Developer team:
+
+```bash
+mobile/core/build-deps.sh ios              # once
+echo "DEVELOPMENT_TEAM = ABCDE12345" > mobile/ios/Local.xcconfig    # your team
+open mobile/ios/Farview.xcodeproj          # choose your iPhone and press Run
 ```
 
 Then install `qrencode` (`sudo apt install qrencode`), run `farview <computer> --pair`, and scan the
@@ -100,7 +109,7 @@ also type the details in.
   changes it. Tap to click, two fingers to scroll or zoom, long press for a right click, or long
   press and move to drag.
 - The keyboard types letters with accents, and has Ctrl, Alt, Super, Tab, Esc and arrows.
-- The app opens with the phone's fingerprint, face or PIN, and locks again after a minute away.
+- The app opens with the phone's fingerprint, face or passcode, and locks again after a minute away.
 
 ## Limits
 
@@ -117,9 +126,10 @@ also type the details in.
   sends no password until you accept. Compare it with `grdctl status` on that computer. It asks again
   only if the certificate changes.
 - Copied text is shared automatically with the open computer, in both directions.
-- The phone app keeps passwords encrypted with a key that never leaves the phone's secure storage, and
-  leaves them out of backups. It warns, before sending the password, when a computer's certificate
-  changes. On Android 13 or later it hides its picture from the list of recent apps.
+- The phone apps keep passwords on the phone only: in the Keychain on iPhone, and on Android encrypted
+  with a key that never leaves its secure storage. They warn, before sending the password, when a
+  computer's certificate changes. The list of recent apps does not show their picture, except on
+  Android 12 or earlier.
 - VNC does not encrypt the screen. Use it over Tailscale, which does, or on a network you trust.
 - The computers' RDP and VNC ports are open to their local network, protected by their passwords.
   Block them there with a firewall if you do not trust that network.
@@ -130,6 +140,7 @@ also type the details in.
 python3 -m unittest discover tests
 black -l 100 bin/farview tests
 (cd mobile/android && ./gradlew :logic:test)
+swift test --package-path mobile/ios/Logic
 ```
 
 [AGENTS.md](AGENTS.md) has the layout of the project and how to test the phone library.
