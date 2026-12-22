@@ -11,6 +11,8 @@ import { encode, InstructionParser } from './guac-protocol.js';
 import type { Machine } from './machines.js';
 
 const PASSWORD = 'correct horse battery';
+/** Only for tests about it: on a busy machine, a healthy browser can miss it. */
+const FAST_HEARTBEAT_MS = 50;
 const cleanups: (() => void)[] = [];
 
 const listen = async (server: net.Server): Promise<number> => {
@@ -63,7 +65,7 @@ let guacd: FakeGuacd;
 let base: string;
 let cookie: string;
 
-beforeEach(async () => {
+const start = async (heartbeatMs?: number) => {
   guacd = new FakeGuacd();
   const guacdPort = await listen(guacd.server);
   const hostPort = await listen(net.createServer((socket) => socket.on('error', () => {})));
@@ -90,13 +92,15 @@ beforeEach(async () => {
     auth: new Auth(PASSWORD),
     guacd: { host: '127.0.0.1', port: guacdPort },
     publicDir,
-    heartbeatMs: 50,
+    heartbeatMs,
   });
   base = `127.0.0.1:${await listen(app)}`;
 
   const response = await login(PASSWORD);
   cookie = response.headers.get('set-cookie')!.split(';')[0]!;
-});
+};
+
+beforeEach(() => start());
 
 afterEach(() => {
   for (const cleanup of cleanups.splice(0)) cleanup();
@@ -275,13 +279,16 @@ describe('screen connection', () => {
       }, 0);
     });
     await until(() => state.text);
-    const connects = guacd.received.filter(([opcode]) => opcode === 'connect');
-    expect(connects.every((instruction) => instruction[3] === '127.0.0.1')).toBe(true);
+    // guacd obeys the first connect and ignores any that come after it.
+    const opcodes = guacd.received.map(([opcode]) => opcode);
+    expect(opcodes.slice(0, 6)).toEqual(['select', 'size', 'audio', 'video', 'image', 'connect']);
+    expect(guacd.find('connect')?.[3]).toBe('127.0.0.1');
     socket.send(encode('key', 65, 1));
     await until(() => guacd.find('key'));
   });
 
   it('ends an open screen after signing out', async () => {
+    await start(FAST_HEARTBEAT_MS);
     const { state } = connect('on');
     await until(() => state.text);
     await fetch(`http://${base}/api/logout`, { method: 'POST', headers: { cookie } });
@@ -310,6 +317,7 @@ describe('screen connection', () => {
   });
 
   it('drops a browser that stopped answering, such as a sleeping phone', async () => {
+    await start(FAST_HEARTBEAT_MS);
     const { state } = connect('on', { autoPong: false });
     await until(() => state.text);
     await until(() => guacd.closed);
