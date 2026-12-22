@@ -1,0 +1,19 @@
+[
+  {
+    "id": "linux",
+    "name": "Linux laptop",
+    "protocol": "rdp",
+    "host": "100.64.0.10",
+    "username": "farview",
+    "password": "the password given to hosts/setup-gnome.sh",
+    "keyboardLayout": "en-us-qwerty"
+  },
+  {
+    "id": "mac",
+    "name": "MacBook",
+    "protocol": "vnc",
+    "host": "100.64.0.11",
+    "username": "mac-user",
+    "password": "that user's macOS password"
+  }
+]
