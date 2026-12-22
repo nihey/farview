@@ -1,0 +1,165 @@
+--- a/server/shadow/Mutter/mutter_shadow.c
++++ b/server/shadow/Mutter/mutter_shadow.c
+@@ -152,6 +152,18 @@
+ 
+ /* damage rectangles taken from one buuffer */
+ #define MUTTER_MAX_DAMAGE 16u
++/* the screen counts as still after that long without a frame */
++#define MUTTER_ASK_AGAIN_MS 400
++/* less often while something small goes on, such as a blinking cursor */
++#define MUTTER_ASK_LATER_MS 1000
++/* Mutter does not notice a shorter pause; twice as long at each new try */
++#define MUTTER_PAUSE_MS 100
++#define MUTTER_MOST_TRIES 4
++/* a frame older than this waited for the clients, and the ones after it may be lost */
++#define MUTTER_LATE_MS 50
++/* so many frames, each that soon after the one before, may take every buffer */
++#define MUTTER_FEW_FRAMES 3
++#define MUTTER_IN_A_ROW_MS 200
+ 
+ /* how long Mutter may take to offer its API, announce the stream, and give
+  * the stream a format */
+@@ -1320,6 +1332,15 @@
+ 	}
+ }
+ 
++/* pts: when Mutter painted the frame, in CLOCK_MONOTONIC */
++WINPR_ATTR_NODISCARD
++static BOOL mutter_is_late(int64_t pts)
++{
++	struct timespec ts = WINPR_C_ARRAY_INIT;
++	(void)clock_gettime(CLOCK_MONOTONIC, &ts);
++	return ((int64_t)ts.tv_sec * 1000000000 + ts.tv_nsec - pts) / 1000000 > MUTTER_LATE_MS;
++}
++
+ static void mutter_on_process(void* data)
+ {
+ 	mutterShadowSubsystem* mutter = (mutterShadowSubsystem*)data;
+@@ -1330,6 +1351,8 @@
+ 		return;
+ 	rdpShadowSurface* surface = server->surface;
+ 	BOOL painted = FALSE;
++	BOOL late = FALSE;
++	BOOL lost = FALSE;
+ 	struct pw_buffer* pb = nullptr;
+ 
+ 	/* every queued buffer: no damage is lost when frames come faster */
+@@ -1361,6 +1384,11 @@
+ 			                 (INT32)mutter->height);
+ 			mutter->fullPaint = FALSE;
+ 		}
++		else if (mutter->asked)
++		{
++			/* its damage is the whole screen, but the clients have most of it */
++			lost = lost || (mutter_repair_missed_damage(mutter, surface, src, stride) > 0);
++		}
+ 		else
+ 		{
+ 			struct spa_meta_region* r = nullptr;
+@@ -1378,18 +1406,36 @@
+ 		}
+ 		LeaveCriticalSection(&surface->lock);
+ 		painted = TRUE;
++		late = late || !h || mutter_is_late(h->pts);
+ 		(void)pw_stream_queue_buffer(mutter->stream, pb);
+ 	}
+ 
+ 	if (!painted)
+ 		return;
+ 
++	/* While the clients encode, frames wait. Mutter drops what it paints once every buffer is
++	 * taken, and nothing paints it again if the screen is still after that: the clients kept an
++	 * old picture. So after a frame that waited, or a few in a row, ask for the picture once more
++	 * as soon as no other frame comes, until the answer shows nothing new. */
++	const UINT64 arrived = GetTickCount64();
++	mutter->inARow = (arrived - mutter->arrivedAt <= MUTTER_IN_A_ROW_MS) ? mutter->inARow + 1 : 1;
++	mutter->arrivedAt = arrived;
++	const BOOL asked = mutter->asked;
++	mutter->tries = 0;
++	mutter->askAt = 0;
++	mutter->asked = FALSE;
++
+ 	/* Not under the clients list lock: the frame update waits until every client has encoded
+ 	 * the frame (an AV2 frame takes 40 to 120 ms, a key frame up to 800 ms), and the sound
+ 	 * thread needs the lock for each chunk it hands to the clients; it stalled, and PipeWire
+ 	 * dropped the sound. The update has a subscriber list of its own (see win_shadow.c). */
+ 	if (ArrayList_Count(server->clients) > 0)
+ 		shadow_subsystem_frame_update(&mutter->common);
++	const UINT64 now = GetTickCount64();
++	if (asked)
++		mutter->askAt = lost ? now + MUTTER_ASK_LATER_MS : 0;
++	else if (late || (now - arrived > MUTTER_LATE_MS) || (mutter->inARow >= MUTTER_FEW_FRAMES))
++		mutter->askAt = now + MUTTER_ASK_AGAIN_MS;
+ 
+ 	EnterCriticalSection(&surface->lock);
+ 	region16_clear(&surface->invalidRegion);
+@@ -1404,6 +1450,33 @@
+ 	         error ? error : "");
+ }
+ 
++/* Subsystem thread: Mutter sends the whole picture when a stream goes on after a pause */
++static void mutter_ask_again(mutterShadowSubsystem* mutter)
++{
++	WINPR_ASSERT(mutter);
++
++	const UINT64 now = GetTickCount64();
++	if (mutter->pausing)
++	{
++		if (now - mutter->pausedAt < MUTTER_PAUSE_MS << mutter->tries)
++			return;
++		mutter->pausing = FALSE;
++		mutter->asked = TRUE;
++		/* no answer: Mutter was too busy to notice the pause */
++		if (++mutter->tries < MUTTER_MOST_TRIES)
++			mutter->askAt = now + MUTTER_ASK_AGAIN_MS;
++		(void)pw_stream_set_active(mutter->stream, true);
++	}
++	else if (mutter->askAt && (now >= mutter->askAt) && mutter->stream)
++	{
++		WLog_DBG(TAG, "asking Mutter for the picture again");
++		mutter->askAt = 0;
++		mutter->pausing = TRUE;
++		mutter->pausedAt = now;
++		(void)pw_stream_set_active(mutter->stream, false);
++	}
++}
++
+ static const struct pw_stream_events mutter_stream_events = {
+ 	PW_VERSION_STREAM_EVENTS,
+ 	.state_changed = mutter_on_state_changed,
+@@ -3009,7 +3082,7 @@
+ 			const uint64_t waitMs = (usec > now) ? (usec - now + 999) / 1000 : 0;
+ 			timeout = (DWORD)MIN(waitMs, 1000);
+ 		}
+-		if (mutter->streamGone)
++		if (mutter->streamGone || mutter->askAt || mutter->pausing)
+ 			timeout = MIN(timeout, 50);
+ 
+ 		const DWORD status = WaitForMultipleObjects(count, events, FALSE, timeout);
+@@ -3047,6 +3120,7 @@
+ 
+ 		pw_loop_enter(mutter->loop);
+ 		(void)pw_loop_iterate(mutter->loop, 0);
++		mutter_ask_again(mutter);
+ 		pw_loop_leave(mutter->loop);
+ 
+ 		/* a Closed that follows the node's end (the user stopped the sharing)
+--- a/server/shadow/Mutter/mutter_shadow.h
++++ b/server/shadow/Mutter/mutter_shadow.h
+@@ -88,6 +88,16 @@
+ 	BOOL started;
+ 	BOOL fullPaint;
+ 
++	/* asking for the picture again (mutter_ask_again): when to, 0 for not; the pause it takes;
++	 * and whether the next frame is the answer */
++	UINT64 askAt;
++	BOOL pausing;
++	UINT64 pausedAt;
++	UINT32 tries;
++	BOOL asked;
++	UINT64 arrivedAt; /* the last frame */
++	UINT32 inARow;
++
+ 	/* the check for changes Mutter left out of its damage (mutter_repair_missed_damage) */
+ 	BOOL damageCheck;
+ 	BOOL damageMissSeen;

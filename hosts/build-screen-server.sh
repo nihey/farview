@@ -23,10 +23,14 @@ done
 "$project/mobile/core/build-deps.sh" host
 source="$(find "$project/mobile/.build/sources" -maxdepth 1 -name 'freerdp-*' | sort -V | tail -1)"
 
-# On X11, visitors would have no mouse pointer. Not again if an earlier run did it.
-fix="$project/hosts/screen-server-pointer.patch"
-patch --reverse --dry-run --force --silent -d "$source" -p1 < "$fix" > /dev/null ||
-  patch --forward --silent -d "$source" -p1 < "$fix"
+# Its bugs, in the order of the patches. Not again if an earlier run did it.
+#   pointer: on X11, visitors would have no mouse pointer.
+#   last-picture: on a busy computer, the last change on the screen could stay invisible.
+for bug in pointer last-picture; do
+  fix="$project/hosts/screen-server-$bug.patch"
+  patch --reverse --dry-run --force --silent -d "$source" -p1 < "$fix" > /dev/null ||
+    patch --forward --silent -d "$source" -p1 < "$fix"
+done
 
 # Only the screen, its sound and the clipboard: no files, printers or other devices. The server needs
 # the channel of the microphone (AUDIN) to accept anyone, but does nothing with it.
