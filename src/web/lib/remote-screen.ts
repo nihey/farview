@@ -1,4 +1,5 @@
 import Guacamole from 'guacamole-common-js';
+import { tunnelFailure } from './failure';
 import { KeyPacer } from './key-pacer';
 import { attachKeyboard } from './keyboard';
 import { fitScale, placeAxis } from './screen-geometry';
@@ -6,12 +7,14 @@ import { fitScale, placeAxis } from './screen-geometry';
 export type TouchMode = 'trackpad' | 'direct';
 
 interface RemoteScreenEvents {
-  onConnected: () => void;
+  /** The first picture has arrived, which takes a few seconds after connecting. */
+  onShown: () => void;
   /** Called once, with a Guacamole status code; 0 means an ordinary end. */
   onEnded: (code: number) => void;
 }
 
-const CONNECTED = 3;
+/** A computer that accepts the connection but shares no screen never sends a picture. */
+const FIRST_PICTURE_TIMEOUT_MS = 15_000;
 const MOUSE_EVENTS = ['mousedown', 'mousemove', 'mouseup'];
 const TEXT = 'text/plain';
 /** GNOME misplaced 1 accent in 18 phrases at 4 ms and none at 10 ms. */
@@ -46,15 +49,12 @@ export class RemoteScreen {
     this.element.style.position = 'absolute';
     stage.prepend(this.element);
 
-    tunnel.onerror = ({ code }) => this.end(code);
+    tunnel.onerror = (status) => this.end(tunnelFailure(status));
     this.client.onerror = ({ code }) => this.end(code);
     tunnel.onstatechange = (state) => {
       if (state === Guacamole.Tunnel.State.CLOSED) this.end(Guacamole.Status.Code.SUCCESS);
     };
-    this.client.onstatechange = (state) => {
-      if (state === CONNECTED) events.onConnected();
-    };
-
+    this.waitForPicture();
     this.keepFitted();
     this.shareClipboard();
     this.cleanups.push(attachKeyboard(stage, (pressed, keysym) => this.keys.send(pressed, keysym)));
@@ -108,8 +108,21 @@ export class RemoteScreen {
     this.events.onEnded(code);
   }
 
+  private waitForPicture(): void {
+    const timer = setTimeout(() => {
+      this.end(Guacamole.Status.Code.SESSION_CLOSED);
+      this.client.disconnect();
+    }, FIRST_PICTURE_TIMEOUT_MS);
+    this.cleanups.push(() => clearTimeout(timer));
+    this.display.onresize = (width) => {
+      this.layout();
+      if (!width || this.ended) return;
+      clearTimeout(timer);
+      this.events.onShown();
+    };
+  }
+
   private keepFitted(): void {
-    this.display.onresize = () => this.layout();
     const observer = new ResizeObserver(() => this.layout());
     observer.observe(this.stage);
     this.cleanups.push(() => observer.disconnect());

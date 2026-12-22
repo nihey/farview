@@ -50,7 +50,7 @@ export const Viewer = ({ machine, onFailed }: ViewerProps) => {
   useEffect(() => {
     setStatus({ is: 'connecting' });
     const remote = new RemoteScreen(stage.current!, machine.id, {
-      onConnected: () => setStatus({ is: 'connected' }),
+      onShown: () => setStatus({ is: 'connected' }),
       onEnded: (code) => {
         setStatus({ is: 'ended', code });
         void onFailed();
