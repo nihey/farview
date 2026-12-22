@@ -1,5 +1,5 @@
 /* Stands in for libfarview.so: a computer with a red and a blue half that writes down, in
- * $LOG.session, all it is asked to do. A click leaves a green square. */
+ * $LOG.session, all it is asked to do. A click leaves a green square, a key a grey one in the corner. */
 #include "../mobile/core/farview.h"
 
 #include <pthread.h>
@@ -11,6 +11,7 @@
 #include <unistd.h>
 
 enum { WIDTH = 2000, HEIGHT = 1000, SQUARE = 100, SENDING_MS = 150 };
+enum { LETTER_WIDTH = 20, LETTER_HEIGHT = 40, FADE_MS = 30, FADES = 200 };
 
 struct fv_session {
   fv_callbacks call;
@@ -19,7 +20,9 @@ struct fv_session {
   char password[64];
   pthread_t thread;
   uint8_t *pixels;
-  bool control;
+  pthread_t blinker;
+  bool control, blinking, closing;
+  int keys, letters;
   double busy_until;
   int x, y;
 };
@@ -79,6 +82,8 @@ fv_session *fv_open(const fv_config *config, const fv_callbacks *callbacks, void
 
 void fv_close(fv_session *s) {
   pthread_join(s->thread, NULL);
+  s->closing = true;
+  if (s->blinking) pthread_join(s->blinker, NULL);
   note(fv_idle(s) ? "close" : "close too early");
   free(s->pixels);
   free(s);
@@ -121,17 +126,54 @@ void fv_scroll(fv_session *s, int horizontal, int vertical) {
   sending(s), note("scroll %d %d", horizontal, vertical);
 }
 
+/* As a real computer does, sends the whole screen each time that the text cursor fades a bit. */
+static void *blink(void *argument) {
+  fv_session *s = argument;
+  for (int i = 0; i < FADES && !s->closing; i++) {
+    fill(s, 0, 0, LETTER_WIDTH, LETTER_HEIGHT, (uint32_t)i);
+    s->call.painted(s->user, 0, 0, WIDTH, HEIGHT);
+    usleep(1000 * FADE_MS);
+  }
+  return NULL;
+}
+
+static void show_key(fv_session *s) {
+  s->keys++;
+  fill(s, 0, HEIGHT - SQUARE, SQUARE, SQUARE, s->keys % 2 ? 0x00808080 : 0x00404040);
+  s->call.painted(s->user, 0, HEIGHT - SQUARE, SQUARE, SQUARE);
+  if (getenv("FAKE_BLINKING") && !s->blinking)
+    s->blinking = pthread_create(&s->blinker, NULL, blink, s) == 0;
+}
+
+/* Letters of a busy computer: one after the other. */
+static void *write_slowly(void *argument) {
+  fv_session *s = argument;
+  for (int i = 0; i < s->letters; i++) {
+    usleep(1000 * atoi(getenv("FAKE_LETTER_MS")));
+    fill(s, i * LETTER_WIDTH, 0, LETTER_WIDTH, LETTER_HEIGHT, 0x0000FF00);
+    s->call.painted(s->user, 0, 0, WIDTH, HEIGHT);
+  }
+  return NULL;
+}
+
 void fv_key(fv_session *s, int scancode, bool down) {
   sending(s);
   note("key %x %s", scancode, down ? "down" : "up");
-  if (!down) s->call.painted(s->user, 0, 0, 1, 1);
+  if (!down) show_key(s);
   if (scancode == 0x1D) s->control = down;
 }
 
 int fv_type(fv_session *s, const char *text) {
   sending(s);
   note("type %s", text);
-  s->call.painted(s->user, 0, 0, 1, 1);
+  if (getenv("FAKE_LETTER_MS")) {
+    pthread_t thread;
+    s->letters = (int)strlen(text);
+    pthread_create(&thread, NULL, write_slowly, s);
+    pthread_detach(thread);
+  } else {
+    show_key(s);
+  }
   if (s->control && strcmp(text, "c") == 0) s->call.clipboard(s->user, "from the computer: é");
   if (strcmp(text, "unplug") == 0) s->call.ended(s->user, FV_LOST);
   return strstr(text, "€") != NULL;

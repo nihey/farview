@@ -189,6 +189,20 @@ class CommandTest(AgentCase):
         self.act("click", "758", "379", "look", str(path))
         self.assertEqual(Picture(path.read_bytes()).at(765, 385), GREEN)
 
+    def test_does_not_wait_for_a_blinking_cursor(self) -> None:
+        """It fades in and out for ever, so the screen is never quite still."""
+        self.environment["FAKE_BLINKING"] = "1"
+        started = time.monotonic()
+        self.act("key", "a", "look", str(self.dir / "screen.png"))
+        self.assertLess(time.monotonic() - started, 2.5)
+
+    def test_waits_until_all_letters_are_there(self) -> None:
+        """Each is as small as a cursor, but in another place."""
+        self.environment["FAKE_LETTER_MS"] = "250"
+        path = self.dir / "screen.png"
+        self.act("type", "slideshow", "look", str(path))
+        self.assertEqual(Picture(path.read_bytes()).at(130, 15), GREEN)  # the last letter
+
     def test_zooms_in_without_changing_the_coordinates(self) -> None:
         path = self.dir / "part.png"
         self.act("zoom", "708", "300", "100", "50", str(path))

@@ -3,6 +3,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+enum { PIXEL = 4 };
 enum { CHANNELS = 3, NO_FILTER = 0, LEFT_FILTER = 1, ABOVE_FILTER = 2 };
 
 /* Adds one row of the picture to "sums", each pixel split between the columns it falls on. */
@@ -81,4 +82,29 @@ int fv_picture(const uint8_t *from, int stride, int width, int height, uint8_t *
   free(sums);
   free(rows);
   return 0;
+}
+
+int fv_update(fv_session *session, uint8_t *picture, int stride, int x, int y, int width, int height,
+              fv_area *changed) {
+  size_t length = (size_t)width * PIXEL;
+  uint8_t *now = malloc(length);
+  if (!now) return -1;
+  fv_area area = {x + width, y + height, x, y};
+  for (int row = y; row < y + height; row++) {
+    uint8_t *before = picture + (size_t)row * (size_t)stride + (size_t)x * PIXEL;
+    fv_read(session, now, (int)length, x, row, width, 1);
+    if (memcmp(before, now, length) == 0) continue;
+
+    int first = 0, last = width - 1;
+    while (memcmp(before + (size_t)first * PIXEL, now + (size_t)first * PIXEL, PIXEL) == 0) first++;
+    while (memcmp(before + (size_t)last * PIXEL, now + (size_t)last * PIXEL, PIXEL) == 0) last--;
+    if (x + first < area.left) area.left = x + first;
+    if (x + last + 1 > area.right) area.right = x + last + 1;
+    if (row < area.top) area.top = row;
+    area.bottom = row + 1;
+    memcpy(before, now, length);
+  }
+  free(now);
+  *changed = area;
+  return area.right > area.left;
 }

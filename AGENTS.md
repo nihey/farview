@@ -116,6 +116,9 @@ already has, by host and port, updates it.
 - Agents shrink big pictures before they look at them, and then click where they saw something in the
   small one. `screen.py` therefore shrinks them itself and maps the places back.
 - `fv_close` drops the keys and clicks not sent yet; wait for `fv_idle` first.
+- A fading text cursor makes a computer send its whole screen 40 times a second, with nothing or only the cursor
+  changed. Agents waited three seconds after every action for a screen that was never still. `fv_update` now
+  tells what really changed, and `Session._is_blinking` leaves out small changes where there were some before.
 - A test desktop that ran at a load of 49 stopped answering after clients left while still connecting: GNOME's
   service kept the port, busy, and ignored `kill`. Ten clients killed while connecting did not repeat it.
   If a desktop on the same port then answers with a wrong login, look for the old one.

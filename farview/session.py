@@ -26,6 +26,7 @@ from .machines import DATA, PROJECT, FarviewError
 CLOSED, UNREACHABLE, LOGIN_REFUSED, CERTIFICATE_REFUSED, LOST, FAILED = range(6)
 LEFT, MIDDLE, RIGHT = 1, 2, 3
 SENDING_SECONDS = 120
+CURSOR_SIZE = (64, 96)  # a text cursor is smaller, also on a screen with large text
 
 CertificateCall = CFUNCTYPE(c_bool, c_void_p, c_char_p)
 RectangleCall = CFUNCTYPE(None, c_void_p, c_int, c_int, c_int, c_int)
@@ -44,6 +45,10 @@ class Config(Structure):
         ("width", c_uint32),
         ("height", c_uint32),
     ]
+
+
+class Area(Structure):
+    _fields_ = [("left", c_int), ("top", c_int), ("right", c_int), ("bottom", c_int)]
 
 
 class Callbacks(Structure):
@@ -83,6 +88,7 @@ def load_library() -> ctypes.CDLL:
     library.fv_idle.argtypes = [c_void_p]
     library.fv_idle.restype = c_bool
     library.fv_keyboard.restype = c_char_p
+    library.fv_update.argtypes = [c_void_p, c_void_p] + [c_int] * 5 + [POINTER(Area)]
     library.fv_picture.argtypes = [c_void_p] + [c_int] * 3 + [c_void_p] + [c_int] * 2
     return library
 
@@ -104,7 +110,8 @@ class Session:
         self.trust = trust
         self.size = (0, 0)
         self.pixels = bytearray()
-        self.painted_at = 0.0
+        self.painted_at = 0.0  # when the picture last changed, other than by a text cursor
+        self.blinking: tuple[int, int, int, int] | None = None  # the small changes since then
         self.copied: list[str] = []
         self.end: int | None = None
         self.changed = threading.Condition()
@@ -138,10 +145,28 @@ class Session:
         with self.changed:
             stride = self.size[0] * 4
             pixels = (ctypes.c_char * len(self.pixels)).from_buffer(self.pixels)
-            address = ctypes.addressof(pixels) + y * stride + x * 4
-            self.library.fv_read(self.handle, address, stride, x, y, width, height)
+            area = Area()
+            place = (x, y, width, height)
+            updated = self.library.fv_update(self.handle, pixels, stride, *place, area)
+            if self.painted_at and (updated == 0 or self._is_blinking(area)):
+                return
             self.painted_at = time.monotonic()
             self.changed.notify_all()
+
+    def _is_blinking(self, area: Area) -> bool:
+        """Whether it is only a text cursor, which fades in and out where it did before."""
+        if area.right - area.left > CURSOR_SIZE[0] or area.bottom - area.top > CURSOR_SIZE[1]:
+            self.blinking = None
+            return False
+        known, self.blinking = self.blinking, (area.left, area.top, area.right, area.bottom)
+        if known:
+            self.blinking = (
+                min(known[0], area.left),
+                min(known[1], area.top),
+                max(known[2], area.right),
+                max(known[3], area.bottom),
+            )
+        return self.blinking == known
 
     def _on_clipboard(self, _user: object, text: bytes) -> None:
         with self.changed:
