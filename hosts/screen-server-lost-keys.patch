@@ -1,0 +1,226 @@
+--- a/server/shadow/Mutter/CMakeLists.txt
++++ b/server/shadow/Mutter/CMakeLists.txt
+@@ -7,6 +7,9 @@
+ pkg_check_modules(SYSTEMD REQUIRED IMPORTED_TARGET libsystemd)
+ pkg_check_modules(PIPEWIRE REQUIRED IMPORTED_TARGET libpipewire-0.3)
+ pkg_check_modules(LIBEI REQUIRED IMPORTED_TARGET libei-1.0>=1.1)
++if(LIBEI_VERSION VERSION_GREATER_EQUAL 1.3.901)
++  add_compile_definitions(WITH_EI_PING)
++endif()
+ 
+ set(LIBS PkgConfig::SYSTEMD PkgConfig::PIPEWIRE PkgConfig::LIBEI)
+ 
+--- a/server/shadow/Mutter/mutter_shadow.c
++++ b/server/shadow/Mutter/mutter_shadow.c
+@@ -1882,6 +1882,117 @@
+ /* libei                                                                     */
+ /* ------------------------------------------------------------------------ */
+ 
++/* Mutter replaces its virtual keyboard when the keymap changes, which on X11 is at the first key
++ * after one of another keyboard, and drops what was still sent to the old one. So each key is kept
++ * until a ping sent after it comes back: Mutter handles all in order. The keys without an answer
++ * when the keyboard goes are sent again to the next one. An older libei has no pings: then only the
++ * keys that found no keyboard are kept. */
++#define MUTTER_KEY_MAX_AGE_MS 2000 /* later, a key would only surprise */
++
++static const uint32_t mutter_modifiers[] = { KEY_LEFTSHIFT, KEY_RIGHTSHIFT, KEY_LEFTCTRL,
++	                                         KEY_RIGHTCTRL, KEY_LEFTALT,    KEY_RIGHTALT,
++	                                         KEY_LEFTMETA,  KEY_RIGHTMETA };
++
++static void mutter_note_modifier(mutterShadowSubsystem* mutter, uint32_t code, BOOL down)
++{
++	for (size_t x = 0; x < ARRAYSIZE(mutter_modifiers); x++)
++	{
++		if (mutter_modifiers[x] != code)
++			continue;
++		if (down)
++			mutter->heldModifiers |= 1u << x;
++		else
++			mutter->heldModifiers &= ~(1u << x);
++	}
++}
++
++static void mutter_send_key(mutterShadowSubsystem* mutter, uint32_t code, BOOL down)
++{
++	ei_device_keyboard_key(mutter->keyboard, code, down);
++	ei_device_frame(mutter->keyboard, ei_now(mutter->ei));
++}
++
++/* the first keys of the list are done */
++static void mutter_forget_keys(mutterShadowSubsystem* mutter, size_t count)
++{
++#ifdef WITH_EI_PING
++	for (size_t x = 0; x < count; x++)
++		ei_ping_unref(mutter->keys[x].ping);
++#endif
++	mutter->keyCount -= count;
++	memmove(mutter->keys, mutter->keys + count, mutter->keyCount * sizeof(mutter->keys[0]));
++}
++
++static void mutter_send_waiting_keys(mutterShadowSubsystem* mutter)
++{
++	if (!mutter->keyboard || !mutter->keyboardReady)
++		return;
++	for (size_t x = 0; x < mutter->keyCount; x++)
++	{
++		mutterKey* key = &mutter->keys[x];
++		if (key->ping)
++			continue;
++		mutter_send_key(mutter, key->code, key->down);
++#ifdef WITH_EI_PING
++		key->ping = ei_new_ping(mutter->ei);
++		ei_ping(key->ping);
++#else
++		mutter_note_modifier(mutter, key->code, key->down);
++#endif
++	}
++#ifndef WITH_EI_PING
++	mutter_forget_keys(mutter, mutter->keyCount);
++#endif
++}
++
++#ifdef WITH_EI_PING
++static void mutter_keys_confirmed(mutterShadowSubsystem* mutter, const struct ei_ping* ping)
++{
++	for (size_t x = 0; x < mutter->keyCount; x++)
++	{
++		if (mutter->keys[x].ping != ping)
++			continue;
++		for (size_t y = 0; y <= x; y++)
++			mutter_note_modifier(mutter, mutter->keys[y].code, mutter->keys[y].down);
++		mutter_forget_keys(mutter, x + 1);
++		return;
++	}
++}
++#endif
++
++static void mutter_keyboard_gone(mutterShadowSubsystem* mutter)
++{
++	mutter->keyboardReady = FALSE;
++#ifdef WITH_EI_PING
++	for (size_t x = 0; x < mutter->keyCount; x++)
++		mutter->keys[x].ping = ei_ping_unref(mutter->keys[x].ping);
++#endif
++}
++
++static void mutter_keyboard_back(mutterShadowSubsystem* mutter)
++{
++	size_t old = 0;
++	const UINT64 now = GetTickCount64();
++
++	mutter->keyboardReady = TRUE;
++	while (old < mutter->keyCount && now - mutter->keys[old].at > MUTTER_KEY_MAX_AGE_MS)
++	{
++		/* but a modifier released meanwhile must not stay pressed */
++		if (!mutter->keys[old].down)
++			mutter_note_modifier(mutter, mutter->keys[old].code, FALSE);
++		old++;
++	}
++	mutter_forget_keys(mutter, old);
++
++	/* the new keyboard has no key pressed */
++	for (size_t x = 0; x < ARRAYSIZE(mutter_modifiers); x++)
++	{
++		if (mutter->heldModifiers & (1u << x))
++			mutter_send_key(mutter, mutter_modifiers[x], TRUE);
++	}
++	mutter_send_waiting_keys(mutter);
++}
++
+ /* under eiLock */
+ static void mutter_process_ei_events(mutterShadowSubsystem* mutter)
+ {
+@@ -1917,13 +2028,13 @@
+ 			case EI_EVENT_DEVICE_RESUMED:
+ 				ei_device_start_emulating(dev, ++mutter->sequence);
+ 				if (dev == mutter->keyboard)
+-					mutter->keyboardReady = TRUE;
++					mutter_keyboard_back(mutter);
+ 				if (dev == mutter->pointer)
+ 					mutter->pointerReady = TRUE;
+ 				break;
+ 			case EI_EVENT_DEVICE_PAUSED:
+ 				if (dev == mutter->keyboard)
+-					mutter->keyboardReady = FALSE;
++					mutter_keyboard_gone(mutter);
+ 				if (dev == mutter->pointer)
+ 					mutter->pointerReady = FALSE;
+ 				break;
+@@ -1931,7 +2042,7 @@
+ 				if (dev == mutter->keyboard)
+ 				{
+ 					mutter->keyboard = ei_device_unref(mutter->keyboard);
+-					mutter->keyboardReady = FALSE;
++					mutter_keyboard_gone(mutter);
+ 				}
+ 				if (dev == mutter->pointer)
+ 				{
+@@ -1939,6 +2050,11 @@
+ 					mutter->pointerReady = FALSE;
+ 				}
+ 				break;
++#ifdef WITH_EI_PING
++			case EI_EVENT_PONG:
++				mutter_keys_confirmed(mutter, ei_event_pong_get_ping(e));
++				break;
++#endif
+ 			case EI_EVENT_KEYBOARD_MODIFIERS:
+ 				mutter->lockedMods = ei_event_keyboard_get_xkb_mods_locked(e);
+ 				mutter->lockedModsKnown = TRUE;
+@@ -1959,11 +2075,14 @@
+ {
+ 	WINPR_ASSERT(mutter);
+ 
+-	if (!mutter->keyboard || !mutter->keyboardReady)
+-		return;
++	/* the keyboard may have been replaced since the subsystem thread looked */
++	mutter_process_ei_events(mutter);
++	if (mutter->keyCount == MUTTER_KEYS)
++		mutter_forget_keys(mutter, 1);
+ 	/* Mutter keeps the modifier state itself, as for a real keyboard */
+-	ei_device_keyboard_key(mutter->keyboard, code, down);
+-	ei_device_frame(mutter->keyboard, ei_now(mutter->ei));
++	const mutterKey key = { code, down, GetTickCount64(), nullptr };
++	mutter->keys[mutter->keyCount++] = key;
++	mutter_send_waiting_keys(mutter);
+ 
+ 	/* Mutter reports the new locks later, through libei: until then, follow the
+ 	 * lock keys pressed here, or a Synchronize that comes first (clients send one
+@@ -3280,6 +3399,8 @@
+ 	mutter->loop = nullptr;
+ 
+ 	EnterCriticalSection(&mutter->eiLock);
++	mutter_forget_keys(mutter, mutter->keyCount);
++	mutter->heldModifiers = 0;
+ 	mutter->keyboard = ei_device_unref(mutter->keyboard);
+ 	mutter->pointer = ei_device_unref(mutter->pointer);
+ 	mutter->ei = ei_unref(mutter->ei);
+--- a/server/shadow/Mutter/mutter_shadow.h
++++ b/server/shadow/Mutter/mutter_shadow.h
+@@ -33,6 +33,16 @@
+ 
+ #define MUTTER_SHADOW_MAX_MONITORS 16
+ #define MUTTER_SHADOW_CONNECTOR_SIZE 64
++#define MUTTER_KEYS 256
++
++/* a key pressed or released by a client, until Mutter confirms it */
++typedef struct
++{
++	uint32_t code;
++	BOOL down;
++	UINT64 at;
++	struct ei_ping* ping; /* comes back once Mutter took the key; not sent yet without one */
++} mutterKey;
+ 
+ typedef struct mutter_shadow_subsystem mutterShadowSubsystem;
+ 
+@@ -114,6 +124,9 @@
+ 	BOOL keyboardReady;
+ 	BOOL pointerReady;
+ 	uint32_t sequence;
++	mutterKey keys[MUTTER_KEYS]; /* not yet confirmed by Mutter, oldest first */
++	size_t keyCount;
++	uint32_t heldModifiers; /* a bit for each of mutter_modifiers */
+ 	uint32_t lockedMods;
+ 	BOOL lockedModsKnown;
+ 	UINT64 pointerInput; /* when a client last moved the pointer */

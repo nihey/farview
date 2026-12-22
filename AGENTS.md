@@ -113,6 +113,10 @@ already has, by host and port, updates it.
   `hosts/screen-server-last-picture.patch` asks for the picture again. To force the loss, fill a terminal
   quickly, `kill -STOP` the screen server meanwhile and `-CONT` it when the terminal is still; hide the cursor,
   because its blinking repaints the screen. Then compare with a screenshot made on the computer itself.
+- GNOME replaces its virtual keyboard when the keymap changes, and drops the keys on their way to the old one.
+  X11 changes the keymap at the first key after one of another keyboard, so remote typing lost its first letters
+  after someone used the computer's own. `hosts/screen-server-lost-keys.patch` keeps each key until GNOME confirms
+  it. To force the loss, type a long text while `setxkbmap` switches an option on and off.
 - Agents shrink big pictures before they look at them, and then click where they saw something in the
   small one. `screen.py` therefore shrinks them itself and maps the places back.
 - `fv_close` drops the keys and clicks not sent yet; wait for `fv_idle` first.

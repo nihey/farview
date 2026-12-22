@@ -26,7 +26,8 @@ source="$(find "$project/mobile/.build/sources" -maxdepth 1 -name 'freerdp-*' | 
 # Its bugs, in the order of the patches. Not again if an earlier run did it.
 #   pointer: on X11, visitors would have no mouse pointer.
 #   last-picture: on a busy computer, the last change on the screen could stay invisible.
-for bug in pointer last-picture; do
+#   lost-keys: typing could lose the first letters after someone used the computer's own keyboard.
+for bug in pointer last-picture lost-keys; do
   fix="$project/hosts/screen-server-$bug.patch"
   patch --reverse --dry-run --force --silent -d "$source" -p1 < "$fix" > /dev/null ||
     patch --forward --silent -d "$source" -p1 < "$fix"
