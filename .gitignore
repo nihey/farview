@@ -10,3 +10,5 @@ machines.json
 *.pem
 *.key
 *.crt
+
+.superpowers/
