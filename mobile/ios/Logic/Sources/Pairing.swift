@@ -13,11 +13,13 @@ struct Pairing: Equatable, Decodable {
     var password: String
     var port = rdpPort
     var keyboard: String?
+    /// Each has its own port, counting up from the main monitor's.
+    var monitors = 1
     /// The SHA-256 fingerprint of its certificate, so the first connection is safe too.
     var certificate: String?
 
     private enum CodingKeys: String, CodingKey {
-        case farview, name, hosts, username, password, port, keyboard, certificate
+        case farview, name, hosts, username, password, port, keyboard, monitors, certificate
     }
 
     /// Nil when the text is not a farview code.
@@ -37,10 +39,12 @@ struct Pairing: Equatable, Decodable {
         password = try values.decode(String.self, forKey: .password)
         port = try values.decodeIfPresent(Int.self, forKey: .port) ?? rdpPort
         keyboard = try values.decodeIfPresent(String.self, forKey: .keyboard)
+        monitors = try values.decodeIfPresent(Int.self, forKey: .monitors) ?? 1
         certificate = try values.decodeIfPresent(String.self, forKey: .certificate)
 
         let usable =
             version == Self.version && !hosts.isEmpty && (1...65535).contains(port)
+            && monitors >= 1 && monitors <= 65536 - port
             && hosts.allSatisfy { !$0.trimmingCharacters(in: .whitespaces).isEmpty }
             && certificate.map(isFingerprint) ?? true
         if !usable {

@@ -9,11 +9,37 @@ struct Computer: Codable, Equatable, Identifiable {
     var username: String
     var port = rdpPort
     var keyboard = defaultLayout
+    /// Each has its own port, counting up from the main monitor's.
+    var monitors = 1
     /// The certificate the person accepted, if any yet.
     var certificate: String?
 }
 
 extension Computer {
+    /// Written out because computers saved by the first version lack the monitors.
+    init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        self.init(
+            id: try values.decode(UUID.self, forKey: .id),
+            name: try values.decode(String.self, forKey: .name),
+            hosts: try values.decode([String].self, forKey: .hosts),
+            username: try values.decode(String.self, forKey: .username),
+            port: try values.decode(Int.self, forKey: .port),
+            keyboard: try values.decode(String.self, forKey: .keyboard),
+            monitors: try values.decodeIfPresent(Int.self, forKey: .monitors) ?? 1,
+            certificate: try values.decodeIfPresent(String.self, forKey: .certificate)
+        )
+    }
+
+    /// The computer, as if that monitor was its only one. The first is 1.
+    func showing(monitor: Int) -> Computer {
+        var computer = self
+        computer.port += monitor - 1
+        return computer
+    }
+
+    func monitor(after monitor: Int) -> Int { monitor % monitors + 1 }
+
     /// Scanning a computer again updates it.
     init(_ pairing: Pairing, known: [Computer], country: String) {
         let same = known.first { computer in
@@ -26,6 +52,7 @@ extension Computer {
             username: pairing.username,
             port: pairing.port,
             keyboard: pairing.keyboard.flatMap { hasLayout($0) ? $0 : nil } ?? layoutFor(country: country),
+            monitors: pairing.monitors,
             certificate: pairing.certificate
         )
     }

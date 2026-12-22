@@ -16,6 +16,8 @@ data class Pairing(
     val password: String,
     val port: Int = RDP_PORT,
     val keyboard: String? = null,
+    /** Each has its own port, counting up from the main monitor's. */
+    val monitors: Int = 1,
     /** The SHA-256 fingerprint of its certificate, so the first connection is safe too. */
     val certificate: String? = null,
     @SerialName("farview") private val version: Int = PAIRING_VERSION,
@@ -23,7 +25,7 @@ data class Pairing(
     init {
         require(version == PAIRING_VERSION)
         require(hosts.isNotEmpty() && hosts.none { it.isBlank() })
-        require(port in 1..65535)
+        require(port in 1..65535 && monitors in 1..65536 - port)
         require(certificate == null || FINGERPRINT.matches(certificate))
     }
 }

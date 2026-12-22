@@ -45,6 +45,7 @@
     <string name="keyboard">Keyboard</string>
     <string name="trackpad">Trackpad</string>
     <string name="touch">Touch</string>
+    <string name="monitor">Monitor %d</string>
     <string name="paste">Paste</string>
     <string name="close">Close</string>
     <string name="close_title">Close the connection?</string>

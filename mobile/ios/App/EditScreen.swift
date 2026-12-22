@@ -39,7 +39,8 @@ struct EditScreen: View {
         let name = name.trimmingCharacters(in: .whitespaces)
         return Computer(
             id: computer?.id ?? UUID(), name: name.isEmpty ? first : name, hosts: hosts,
-            username: username, port: port, keyboard: keyboard, certificate: computer?.certificate)
+            username: username, port: port, keyboard: keyboard, monitors: computer?.monitors ?? 1,
+            certificate: computer?.certificate)
     }
 
     /// Empties the password first. Otherwise the system offers to save it, and would then copy it to

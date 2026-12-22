@@ -7,7 +7,7 @@ final class PairingTests: XCTestCase {
     private var code: String {
         """
         {"farview":1,"name":"Linux laptop","hosts":["192.0.2.7","100.64.0.10"],
-         "port":3389,"username":"farview","password":"p\\"1","keyboard":"br","certificate":"\(fingerprint)"}
+         "port":3389,"username":"farview","password":"p\\"1","keyboard":"br","monitors":3,"certificate":"\(fingerprint)"}
         """
     }
 
@@ -24,13 +24,15 @@ final class PairingTests: XCTestCase {
         XCTAssertEqual(pairing.username, "farview")
         XCTAssertEqual(pairing.password, "p\"1")
         XCTAssertEqual(pairing.keyboard, "br")
+        XCTAssertEqual(pairing.monitors, 3)
         XCTAssertEqual(pairing.certificate, fingerprint)
     }
 
-    func testKeyboardPortAndCertificateCanBeLeftOut() throws {
+    func testKeyboardPortMonitorsAndCertificateCanBeLeftOut() throws {
         let short = #"{"farview":1,"name":"A","hosts":["192.0.2.7"],"username":"u","password":"p"}"#
         let pairing = try XCTUnwrap(Pairing(code: short))
         XCTAssertEqual(pairing.port, 3389)
+        XCTAssertEqual(pairing.monitors, 1)
         XCTAssertNil(pairing.keyboard)
         XCTAssertNil(pairing.certificate)
     }
@@ -46,12 +48,16 @@ final class PairingTests: XCTestCase {
         XCTAssertNil(replaced(#"["192.0.2.7","100.64.0.10"]"#, "[]"))
         XCTAssertNil(replaced(#"["192.0.2.7","100.64.0.10"]"#, #"[" "]"#))
         XCTAssertNil(replaced(fingerprint, "ab:cd"))
+        XCTAssertNil(replaced(#""monitors":3"#, #""monitors":0"#))
+        XCTAssertNil(replaced(#""monitors":3"#, #""monitors":2147483647"#))
+        XCTAssertNil(replaced("3389", "65534"), "the third monitor has no port")
     }
 
     func testBecomesAComputer() throws {
         let computer = Computer(try XCTUnwrap(Pairing(code: code)), known: [], country: "US")
         XCTAssertEqual(computer.name, "Linux laptop")
         XCTAssertEqual(computer.keyboard, "br")
+        XCTAssertEqual(computer.monitors, 3)
         XCTAssertEqual(computer.certificate, fingerprint)
     }
 
@@ -73,6 +79,34 @@ final class PairingTests: XCTestCase {
 }
 
 final class ComputerTests: XCTestCase {
+    func testReadsAComputerSavedBeforeThereWereMonitors() throws {
+        let saved = #"""
+            {"id":"6F1D2C9A-3B7E-4E57-9C1B-2A7D7C0E5F10","name":"A","hosts":["192.0.2.7"],
+             "username":"u","port":3390,"keyboard":"br"}
+            """#
+        let computer = try JSONDecoder().decode(Computer.self, from: Data(saved.utf8))
+        XCTAssertEqual(computer.port, 3390)
+        XCTAssertEqual(computer.monitors, 1)
+        XCTAssertNil(computer.certificate)
+    }
+
+    func testKeepsTheMonitorsWhenSaved() throws {
+        let computer = Computer(name: "A", hosts: ["192.0.2.7"], username: "u", monitors: 3)
+        let saved = try JSONEncoder().encode(computer)
+        XCTAssertEqual(try JSONDecoder().decode(Computer.self, from: saved), computer)
+    }
+
+    func testEachMonitorHasItsOwnPort() {
+        let computer = Computer(name: "A", hosts: ["192.0.2.7"], username: "u", port: 3390, monitors: 2)
+        XCTAssertEqual(computer.showing(monitor: 1), computer)
+        XCTAssertEqual(computer.showing(monitor: 2).port, 3391)
+    }
+
+    func testGoesAroundTheMonitors() {
+        let computer = Computer(name: "A", hosts: ["192.0.2.7"], username: "u", monitors: 3)
+        XCTAssertEqual([1, 2, 3].map(computer.monitor(after:)), [2, 3, 1])
+    }
+
     func testFindsTheAddressesInWhatWasTyped() {
         XCTAssertEqual(
             hosts(in: " 192.0.2.7, office.example;100.64.0.10\n"),

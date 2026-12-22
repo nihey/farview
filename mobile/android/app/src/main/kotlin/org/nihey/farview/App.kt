@@ -83,6 +83,7 @@ private fun Pairing.asComputer(known: List<Computer>): Computer {
         username = username,
         port = port,
         keyboard = keyboard?.takeIf { it in LAYOUTS } ?: layoutFor(java.util.Locale.getDefault().country),
+        monitors = monitors,
         certificate = certificate,
     )
     return if (same == null) fresh else fresh.copy(id = same.id)

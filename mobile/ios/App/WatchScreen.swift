@@ -9,14 +9,17 @@ struct WatchScreen: View {
     let edit: () -> Void
     let close: () -> Void
     @State private var attempt = 0
+    @State private var monitor = 1
+    @State private var direct = false
 
     var body: some View {
         if let password {
             Attempt(
-                computer: computer, password: password, accepted: accepted,
-                tryAgain: { attempt += 1 }, edit: edit, close: close
+                computer: computer.showing(monitor: monitor), password: password, accepted: accepted,
+                direct: $direct, nextMonitor: computer.monitors > 1 ? computer.monitor(after: monitor) : nil,
+                show: { monitor = $0 }, tryAgain: { attempt += 1 }, edit: edit, close: close
             )
-            .id(attempt)
+            .id([attempt, monitor])
         } else {
             EndedText(
                 text: "The saved password can no longer be read. Edit the computer and type it again.",
@@ -28,6 +31,9 @@ struct WatchScreen: View {
 private struct Attempt: View {
     private let computer: Computer
     private let password: String
+    @Binding private var direct: Bool
+    private let nextMonitor: Int?
+    private let show: (_ monitor: Int) -> Void
     private let tryAgain: () -> Void
     private let edit: () -> Void
     private let close: () -> Void
@@ -35,10 +41,14 @@ private struct Attempt: View {
 
     init(
         computer: Computer, password: String, accepted: @escaping (_ fingerprint: String) -> Void,
+        direct: Binding<Bool>, nextMonitor: Int?, show: @escaping (_ monitor: Int) -> Void,
         tryAgain: @escaping () -> Void, edit: @escaping () -> Void, close: @escaping () -> Void
     ) {
         self.computer = computer
         self.password = password
+        _direct = direct
+        self.nextMonitor = nextMonitor
+        self.show = show
         self.tryAgain = tryAgain
         self.edit = edit
         self.close = close
@@ -59,14 +69,17 @@ private struct Attempt: View {
     @ViewBuilder private var content: some View {
         switch session.state {
         case .connecting:
-            Waiting(name: computer.name, close: close)
+            // Also without the status bar, so that it does not flash when the monitor changes.
+            Waiting(name: computer.name, close: close).statusBarHidden()
         case .question(let trust, let fingerprint):
             CertificateQuestion(changed: trust == .changed, fingerprint: fingerprint) { trusted in
                 session.answer(trusted)
                 if !trusted { close() }
             }
         case .live(let picture):
-            LiveScreen(remote: session.remote, picture: picture, close: close)
+            LiveScreen(
+                remote: session.remote, picture: picture, direct: $direct, nextMonitor: nextMonitor,
+                show: show, close: close)
         case .ended(let end):
             EndedText(
                 text: text(for: end), tryAgain: tryAgain,
@@ -164,16 +177,24 @@ private struct CertificateQuestion: View {
 private struct LiveScreen: View {
     let remote: RemoteSession
     let picture: Picture
+    @Binding var direct: Bool
+    let nextMonitor: Int?
+    let show: (_ monitor: Int) -> Void
     let close: () -> Void
     @State private var keyboard: RemoteKeyboard
     @State private var typing = false
-    @State private var direct = false
     @State private var closing = false
     @State private var missing = 0
 
-    init(remote: RemoteSession, picture: Picture, close: @escaping () -> Void) {
+    init(
+        remote: RemoteSession, picture: Picture, direct: Binding<Bool>, nextMonitor: Int?,
+        show: @escaping (_ monitor: Int) -> Void, close: @escaping () -> Void
+    ) {
         self.remote = remote
         self.picture = picture
+        _direct = direct
+        self.nextMonitor = nextMonitor
+        self.show = show
         self.close = close
         _keyboard = State(initialValue: RemoteKeyboard(remote))
     }
@@ -203,8 +224,11 @@ private struct LiveScreen: View {
     private var buttons: some View {
         HStack {
             Button("Keyboard") { typing.toggle() }.frame(maxWidth: .infinity)
-            // Named after what a tap changes to.
+            // These two are named after what a tap changes to.
             Button(direct ? "Trackpad" : "Touch") { direct.toggle() }.frame(maxWidth: .infinity)
+            if let nextMonitor {
+                Button("Monitor \(nextMonitor)") { show(nextMonitor) }.frame(maxWidth: .infinity)
+            }
             // The system's own button, which needs no permission each time.
             PasteButton(payloadType: String.self) { texts in
                 guard let text = texts.first else { return }
@@ -218,6 +242,8 @@ private struct LiveScreen: View {
             .frame(maxWidth: .infinity)
             Button("Close") { closing = true }.frame(maxWidth: .infinity)
         }
+        .lineLimit(1)
+        .minimumScaleFactor(0.7)
         .padding(.vertical, 8)
     }
 

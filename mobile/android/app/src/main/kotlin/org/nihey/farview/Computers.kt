@@ -32,6 +32,8 @@ data class Computer(
     val username: String,
     val port: Int = RDP_PORT,
     val keyboard: String = DEFAULT_LAYOUT,
+    /** Each has its own port, counting up from the main monitor's. */
+    val monitors: Int = 1,
     /** The certificate the person accepted, if any yet. */
     val certificate: String? = null,
     val id: String = UUID.randomUUID().toString(),

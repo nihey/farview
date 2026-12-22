@@ -11,6 +11,8 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
@@ -32,6 +34,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -72,14 +75,18 @@ fun WatchScreen(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var attempt by remember { mutableIntStateOf(0) }
-    val session = remember(attempt) {
-        LiveSession(computer, scope, accepted) { context.clipboard().setPrimaryClip(ClipData.newPlainText(computer.name, it)) }
+    var monitor by remember { mutableIntStateOf(1) }
+    val direct = remember { mutableStateOf(false) }
+    val session = remember(attempt, monitor) {
+        LiveSession(computer.copy(port = computer.port + monitor - 1), scope, accepted) { context.clipboard().setPrimaryClip(ClipData.newPlainText(computer.name, it)) }
     }
     DisposableEffect(session) {
         session.open(password)
         onDispose(session::close)
     }
 
+    // Also while connecting, so that the bars do not flash when the monitor changes.
+    if (session.state == State.Connecting || session.state == State.Live) FullScreen()
     when (val state = session.state) {
         State.Connecting -> Waiting(stringResource(R.string.connecting, computer.name), close)
         is State.Question -> {
@@ -89,7 +96,12 @@ fun WatchScreen(
                 if (!trusted) close()
             }
         }
-        State.Live -> LiveScreen(session, close)
+        State.Live -> LiveScreen(
+            session, direct,
+            nextMonitor = if (computer.monitors > 1) monitor % computer.monitors + 1 else null,
+            show = { monitor = it },
+            close = close,
+        )
         is State.Ended -> EndedText(
             when (state.end) {
                 End.CLOSED -> stringResource(R.string.ended_closed)
@@ -107,12 +119,18 @@ fun WatchScreen(
 }
 
 @Composable
-private fun LiveScreen(session: LiveSession, close: () -> Unit) {
+private fun LiveScreen(
+    session: LiveSession,
+    directState: MutableState<Boolean>,
+    nextMonitor: Int?,
+    show: (monitor: Int) -> Unit,
+    close: () -> Unit,
+) {
     val context = LocalContext.current
     val resources = LocalResources.current
     val keyboard = remember(session) { RemoteKeyboard(session.remote) }
     var armed by remember { mutableStateOf(keyboard.armed) }
-    var direct by remember { mutableStateOf(false) }
+    var direct by directState
     var closing by remember { mutableStateOf(false) }
     val say = { text: String -> Toast.makeText(context, text, Toast.LENGTH_LONG).show() }
     val type = { missing: Int ->
@@ -125,7 +143,6 @@ private fun LiveScreen(session: LiveSession, close: () -> Unit) {
     }
     val typing = WindowInsets.ime.getBottom(LocalDensity.current) > 0
 
-    FullScreen()
     BackHandler { closing = true }
     DisposableEffect(session) {
         session.repaint = screen::postInvalidateOnAnimation
@@ -142,18 +159,20 @@ private fun LiveScreen(session: LiveSession, close: () -> Unit) {
             }
         }
         if (typing) KeyRow(armed, { keyboard.toggle(it); armed = keyboard.armed }, { keyboard.tap(it); armed = keyboard.armed })
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
-            TextButton({ if (typing) field.closeKeyboard() else field.openKeyboard() }) { Text(stringResource(R.string.keyboard)) }
-            // Named after what a tap changes to.
-            TextButton({ direct = !direct }) { Text(stringResource(if (direct) R.string.trackpad else R.string.touch)) }
-            TextButton({
+        // In two rows where one is too narrow, as with large text.
+        FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
+            BarButton({ if (typing) field.closeKeyboard() else field.openKeyboard() }, stringResource(R.string.keyboard))
+            // These two are named after what a tap changes to.
+            BarButton({ direct = !direct }, stringResource(if (direct) R.string.trackpad else R.string.touch))
+            if (nextMonitor != null) BarButton({ show(nextMonitor) }, stringResource(R.string.monitor, nextMonitor))
+            BarButton({
                 val text = context.clipboardText()
                 if (text.isNullOrEmpty()) say(resources.getString(R.string.nothing_to_paste)) else {
                     session.remote.copy(text)
                     keyboard.paste()
                 }
-            }) { Text(stringResource(R.string.paste)) }
-            TextButton({ closing = true }) { Text(stringResource(R.string.close)) }
+            }, stringResource(R.string.paste))
+            BarButton({ closing = true }, stringResource(R.string.close))
         }
     }
 
@@ -165,6 +184,10 @@ private fun LiveScreen(session: LiveSession, close: () -> Unit) {
         dismissButton = { TextButton({ closing = false }) { Text(stringResource(R.string.stay)) } },
     )
 }
+
+@Composable
+private fun BarButton(action: () -> Unit, label: String) =
+    TextButton(action, contentPadding = PaddingValues(horizontal = 8.dp)) { Text(label) }
 
 private val MODIFIERS = listOf(Key.CONTROL to "Ctrl", Key.ALT to "Alt", Key.SHIFT to "Shift", Key.SUPER to "Super")
 private val FIRST_KEYS = listOf(Key.ESCAPE to "Esc", Key.TAB to "Tab")
