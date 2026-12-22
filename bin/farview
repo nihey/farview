@@ -145,6 +145,10 @@ def write_profile(machine: dict) -> Path:
         # Remmina then asks about a new certificate once, before sending the password.
         profile[SECTION]["cert_ignore"] = "0"
 
+    # Remmina opens the connections of one group as tabs of one window.
+    if not profile[SECTION].get("group"):
+        profile[SECTION]["group"] = machine["id"]
+
     descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
     with os.fdopen(descriptor, "w") as file:
         profile.write(file, space_around_delimiters=False)

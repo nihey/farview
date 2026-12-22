@@ -190,6 +190,24 @@ class FarviewTest(FarviewCase):
         self.assertIn(f"server=127.0.0.1:{self.port}", lines)
         self.assertIn("name=DESK, monitor 2", lines)
 
+    def test_opens_each_monitor_in_its_own_window(self) -> None:
+        """Remmina puts the connections of one group in the tabs of one window."""
+        self.write_machines(self.machine("desk", port=self.port - 1, monitors=2))
+        self.farview("desk", "--monitor", "2")
+        content = self.profile("desk-monitor-2").read_text()
+        self.assertIn("group=desk-monitor-2", content.splitlines())
+
+        # Also in a profile from before, which Remmina saved without a group.
+        self.profile("desk-monitor-2").write_text(content.replace("=desk-monitor-2", "="))
+        self.farview("desk", "--monitor", "2")
+        content = self.profile("desk-monitor-2").read_text()
+        self.assertIn("group=desk-monitor-2", content.splitlines())
+
+        # But not over a group chosen by hand.
+        self.profile("desk-monitor-2").write_text(content.replace("=desk-monitor-2", "=Work"))
+        self.farview("desk", "--monitor", "2")
+        self.assertIn("group=Work", self.profile("desk-monitor-2").read_text().splitlines())
+
     def test_the_first_monitor_is_the_computer_itself(self) -> None:
         self.write_machines(self.machine("desk", monitors=2))
         self.farview("desk", "--monitor", "1")
