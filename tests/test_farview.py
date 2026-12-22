@@ -129,12 +129,9 @@ class FarviewTest(unittest.TestCase):
         self.farview("linux", "--fullscreen")
         self.assertIn("--enable-fullscreen", self.opened())
 
-    def test_asks_about_the_certificate_only_with_a_fingerprint(self) -> None:
-        self.write_machines(self.machine("plain"), self.machine("pinned", certFingerprint="ab"))
-        self.farview("plain")
-        self.farview("pinned")
-        self.assertIn("cert_ignore=1", self.profile("plain").read_text().splitlines())
-        self.assertIn("cert_ignore=0", self.profile("pinned").read_text().splitlines())
+    def test_never_skips_the_certificate_check(self) -> None:
+        self.farview("linux")
+        self.assertIn("cert_ignore=0", self.profile("linux").read_text().splitlines())
 
     def test_refuses_a_computer_that_is_off_or_unknown(self) -> None:
         self.assert_refused(self.farview("off"), "OFF is not answering")
@@ -149,6 +146,12 @@ class FarviewTest(unittest.TestCase):
         self.write_machines(self.machine("linux", protocol="ssh"))
         self.assert_refused(self.farview("linux"), 'linux.*"rdp" or "vnc"')
 
+        self.write_machines(self.machine("../linux"))
+        self.assert_refused(self.farview(), '"id" may only have')
+
+        (self.dir / "machines.json").write_text(json.dumps(self.machine("linux")))
+        self.assert_refused(self.farview("linux"), "must hold a list")
+
         (self.dir / "machines.json").write_text(f'[{{"password": "{SECRET}"')
         self.assert_refused(self.farview("linux"), "not valid JSON")
 
@@ -160,7 +163,7 @@ class FarviewTest(unittest.TestCase):
         self.assert_refused(self.farview("linux"), "could not save the settings for LINUX")
 
         (self.dir / "remmina").unlink()
-        self.assert_refused(self.farview("linux"), "apt install remmina remmina-plugin-rdp")
+        self.assert_refused(self.farview("linux"), "Remmina is not installed")
 
 
 if __name__ == "__main__":

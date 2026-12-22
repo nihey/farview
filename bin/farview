@@ -10,6 +10,7 @@ import argparse
 import configparser
 import json
 import os
+import re
 import shutil
 import socket
 import subprocess
@@ -50,11 +51,16 @@ def load_machines() -> list[dict]:
         # The original message is dropped because the file holds passwords.
         raise FarviewError(f"{MACHINES} is not valid JSON.") from None
 
+    if not isinstance(machines, list) or not all(isinstance(each, dict) for each in machines):
+        raise FarviewError(f"{MACHINES} must hold a list of computers, like machines.example.json.")
     for number, machine in enumerate(machines, start=1):
         label = f"{machine.get('id', f'computer {number}')} in {MACHINES}"
         for field in REQUIRED_FIELDS:
             if not machine.get(field):
                 raise FarviewError(f'{label} has no "{field}".')
+        # It becomes a file name.
+        if not re.fullmatch(r"[a-z0-9-]+", str(machine["id"])):
+            raise FarviewError(f'{label}: "id" may only have lowercase letters, digits and dashes.')
         if machine["protocol"] not in DEFAULT_PORTS:
             raise FarviewError(f'{label}: "protocol" must be "rdp" or "vnc".')
     return machines
@@ -103,8 +109,8 @@ def write_profile(machine: dict) -> Path:
         }
     )
     if machine["protocol"] == "rdp":
-        # Without a fingerprint to compare, asking about the certificate would not help.
-        profile[SECTION]["cert_ignore"] = "0" if machine.get("certFingerprint") else "1"
+        # Remmina then asks about a new certificate once, before sending the password.
+        profile[SECTION]["cert_ignore"] = "0"
 
     descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
     with os.fdopen(descriptor, "w") as file:
@@ -116,8 +122,7 @@ def open_window(machine: dict, fullscreen: bool) -> None:
     remmina = shutil.which("remmina")
     if not remmina:
         raise FarviewError(
-            "Remmina is not installed. "
-            "Run: sudo apt install remmina remmina-plugin-rdp remmina-plugin-vnc"
+            "Remmina is not installed. Install it with its RDP and VNC plugins; see README.md."
         )
     if not is_reachable(machine):
         raise FarviewError(
