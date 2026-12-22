@@ -38,7 +38,10 @@ const machineSchema = z
     username: z.string().min(1),
     password: z.string().min(1),
     /** RDP only: `sha256:ab:cd:...`. Without it, the host certificate is not verified. */
-    certFingerprint: z.string().min(1).optional(),
+    certFingerprint: z
+      .string()
+      .regex(/^sha256:([0-9a-f]{2}:){31}[0-9a-f]{2}$/i, 'use sha256: and 32 pairs of hex digits')
+      .optional(),
     /** RDP only: the layout set on the host. A wrong one loses accents and moves symbols. */
     keyboardLayout: z.enum(KEYBOARD_LAYOUTS).default('en-us-qwerty'),
   })

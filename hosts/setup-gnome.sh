@@ -11,7 +11,8 @@
 set -euo pipefail
 
 username="${1:?usage: setup-gnome.sh <rdp-username> < password-file}"
-IFS= read -r password
+# read fails without a final newline but still sets the value.
+IFS= read -r password || true
 [ -n "$password" ] || { echo "error: empty password on stdin" >&2; exit 1; }
 
 for tool in grdctl openssl script; do

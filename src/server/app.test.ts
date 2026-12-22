@@ -25,6 +25,7 @@ class FakeGuacd {
   received: string[][] = [];
   socket?: net.Socket;
   closed = false;
+  answerDelayMs = 0;
   /** Sent in the same packet as the end of the handshake. */
   afterReady = '';
   readonly server = net.createServer((socket) => {
@@ -37,7 +38,8 @@ class FakeGuacd {
       for (const instruction of parser.push(chunk)) {
         this.received.push(instruction);
         if (instruction[0] === 'select') {
-          socket.write(encode('args', 'VERSION_1_5_0', 'password', 'hostname', 'unknown-option'));
+          const args = encode('args', 'VERSION_1_5_0', 'password', 'hostname', 'unknown-option');
+          setTimeout(() => socket.write(args), this.answerDelayMs);
         }
         if (instruction[0] === 'connect') {
           socket.write(encode('ready', '$connection') + this.afterReady);
@@ -100,10 +102,10 @@ afterEach(() => {
   for (const cleanup of cleanups.splice(0)) cleanup();
 });
 
-const login = (password: unknown) =>
+const login = (password: unknown, headers: Record<string, string> = {}) =>
   fetch(`http://${base}/api/login`, {
     method: 'POST',
-    headers: { 'content-type': 'application/json' },
+    headers: { 'content-type': 'application/json', ...headers },
     body: JSON.stringify({ password }),
   });
 
@@ -136,29 +138,40 @@ describe('login', () => {
     expect(header).toMatch(/Secure/i);
   });
 
-  it('answers 401 for a wrong or missing password and 429 once locked', async () => {
-    expect((await login('wrong')).status).toBe(401);
-    expect((await login(undefined)).status).toBe(401);
-    for (let i = 0; i < 3; i++) await login('wrong');
+  it('answers 401 for a wrong password and 429 once locked', async () => {
+    for (let i = 0; i < 5; i++) expect((await login('wrong')).status).toBe(401);
     expect((await login(PASSWORD)).status).toBe(429);
+  });
+
+  it('cannot be locked by another site or by requests without a password', async () => {
+    for (let i = 0; i < 6; i++) {
+      expect((await login('wrong', { origin: 'https://evil.example' })).status).toBe(403);
+      expect((await login(undefined)).status).toBe(400);
+    }
+    expect((await login(PASSWORD, { origin: `http://${base}` })).status).toBe(204);
   });
 });
 
 describe('machine list', () => {
-  const list = (headers: Record<string, string> = {}) =>
-    fetch(`http://${base}/api/machines`, { headers });
+  const get = async (path: string, headers: Record<string, string> = { cookie }) =>
+    fetch(`http://${base}${path}`, { headers });
 
   it('needs a session', async () => {
-    expect((await list()).status).toBe(401);
+    expect((await get('/api/machines', {})).status).toBe(401);
+    expect((await get('/api/machines/online', {})).status).toBe(401);
     await fetch(`http://${base}/api/logout`, { method: 'POST', headers: { cookie } });
-    expect((await list({ cookie })).status).toBe(401);
+    expect((await get('/api/machines')).status).toBe(401);
   });
 
-  it('reports which machines answer, without addresses or credentials', async () => {
-    expect(await (await list({ cookie })).json()).toEqual([
-      { id: 'on', name: 'ON', protocol: 'rdp', online: true },
-      { id: 'off', name: 'OFF', protocol: 'rdp', online: false },
+  it('names the machines without addresses or credentials', async () => {
+    expect(await (await get('/api/machines')).json()).toEqual([
+      { id: 'on', name: 'ON', protocol: 'rdp' },
+      { id: 'off', name: 'OFF', protocol: 'rdp' },
     ]);
+  });
+
+  it('reports separately which ones answer, because that can take seconds', async () => {
+    expect(await (await get('/api/machines/online')).json()).toEqual(['on']);
   });
 });
 
@@ -247,8 +260,33 @@ describe('screen connection', () => {
   it('reports a machine that is off instead of hanging', async () => {
     const { state } = connect('off');
     const close = await until(() => state.close);
-    expect(close.reason).toBe('519');
+    expect(close.reason).toBe('9001');
     expect(guacd.received).toEqual([]);
+  });
+
+  it('ignores what the browser sends before the handshake ends', async () => {
+    // Otherwise it could answer guacd's question itself, and pick any host.
+    guacd.answerDelayMs = 50;
+    const { socket, state } = connect('on');
+    socket.on('open', () => {
+      const flood = setInterval(() => {
+        if (state.text || socket.readyState !== socket.OPEN) return clearInterval(flood);
+        socket.send(encode('connect', 'VERSION_1_5_0', '', '203.0.113.6', ''));
+      }, 0);
+    });
+    await until(() => state.text);
+    const connects = guacd.received.filter(([opcode]) => opcode === 'connect');
+    expect(connects.every((instruction) => instruction[3] === '127.0.0.1')).toBe(true);
+    socket.send(encode('key', 65, 1));
+    await until(() => guacd.find('key'));
+  });
+
+  it('ends an open screen after signing out', async () => {
+    const { state } = connect('on');
+    await until(() => state.text);
+    await fetch(`http://${base}/api/logout`, { method: 'POST', headers: { cookie } });
+    await until(() => state.close);
+    await until(() => guacd.closed);
   });
 
   it('closes on malformed input from the browser', async () => {

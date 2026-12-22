@@ -4,10 +4,10 @@ import { encode, InstructionParser } from './guac-protocol.js';
 import { connectionSettings, type Machine } from './machines.js';
 import { isReachable, type Endpoint } from './reachability.js';
 
-/** Guacamole status codes; the browser library reads them from the WebSocket close reason. */
+/** Sent as the WebSocket close reason: Guacamole status codes, and 9001 of our own. */
 const STATUS = {
   SERVER_ERROR: '512',
-  MACHINE_UNREACHABLE: '519',
+  MACHINE_UNREACHABLE: '9001',
   BAD_INPUT: '768',
 } as const;
 
@@ -53,16 +53,17 @@ export const openTunnel = async (
   });
   browser.on('close', () => guacd.end(encode('disconnect')));
 
-  relayToBrowser(guacd, browser, machine, fail);
-  relayToGuacd(browser, guacd, fail);
+  relayToGuacd(browser, guacd, relayToBrowser(guacd, browser, machine, fail), fail);
 };
 
+/** Does the handshake, then relays. Returns whether the handshake has ended. */
 const relayToBrowser = (
   guacd: net.Socket,
   browser: WebSocket,
   machine: Machine,
   fail: (status: string) => void,
-): void => {
+): (() => boolean) => {
+  let ready = false;
   const handshake = new InstructionParser();
 
   const onHandshake = (chunk: string) => {
@@ -72,6 +73,7 @@ const relayToBrowser = (
         if (opcode === 'args') guacd.write(answerHandshake(machine, args));
         if (opcode === 'ready') {
           const alreadyParsed = instructions.slice(index + 1).map((rest) => encode(...rest));
+          ready = true;
           guacd.off('data', onHandshake);
           browser.send(
             encode(INTERNAL_OPCODE, args[0] ?? '') +
@@ -87,6 +89,7 @@ const relayToBrowser = (
     }
   };
   guacd.on('data', onHandshake);
+  return () => ready;
 };
 
 const answerHandshake = (machine: Machine, [version = '', ...names]: string[]): string => {
@@ -103,6 +106,7 @@ const answerHandshake = (machine: Machine, [version = '', ...names]: string[]): 
 const relayToGuacd = (
   browser: WebSocket,
   guacd: net.Socket,
+  isReady: () => boolean,
   fail: (status: string) => void,
 ): void => {
   const parser = new InstructionParser();
@@ -110,7 +114,8 @@ const relayToGuacd = (
     try {
       for (const instruction of parser.push(String(data))) {
         if (instruction[0] === INTERNAL_OPCODE) browser.send(encode(...instruction));
-        else if (guacd.writable) guacd.write(encode(...instruction));
+        // Before that, the browser could answer guacd's questions itself and pick any host.
+        else if (isReady() && guacd.writable) guacd.write(encode(...instruction));
       }
     } catch {
       fail(STATUS.BAD_INPUT);

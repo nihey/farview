@@ -12,6 +12,7 @@ const linux = {
   username: 'user',
   password: 'secret',
 };
+const FINGERPRINT = `sha256:${Array(32).fill('ab').join(':')}`;
 const mac = { ...linux, id: 'mac', name: 'Mac', protocol: 'vnc', host: '192.0.2.11' };
 
 const load = (content: unknown) => {
@@ -68,9 +69,11 @@ describe('connectionSettings', () => {
   });
 
   it('verifies the certificate when a fingerprint is configured', () => {
-    const settings = connectionSettings(load([{ ...linux, certFingerprint: 'sha256:ab:cd' }])[0]!);
-    expect(settings['cert-fingerprints']).toBe('sha256:ab:cd');
+    const settings = connectionSettings(load([{ ...linux, certFingerprint: FINGERPRINT }])[0]!);
+    expect(settings['cert-fingerprints']).toBe(FINGERPRINT);
     expect(settings['ignore-cert']).toBeUndefined();
+    const bare = FINGERPRINT.replace('sha256:', '');
+    expect(() => load([{ ...linux, certFingerprint: bare }])).toThrow(/sha256/);
   });
 
   it('tells guacd the keyboard layout of an RDP host', () => {

@@ -8,6 +8,7 @@ import { openTunnel } from './tunnel.js';
 
 const SESSION_COOKIE = 'farview_session';
 const CONNECT_PATH = /^\/api\/connect\/([a-z0-9-]+)$/;
+const CLOSE_SIGNED_OUT = 4001;
 const MAX_MESSAGE_BYTES = 4 * 1024 * 1024;
 
 const SECURITY_HEADERS = {
@@ -54,8 +55,11 @@ export const createApp = ({
   });
 
   app.post('/api/login', (request, response) => {
+    // Only real attempts may count towards the lock, or any web page could lock the owner out.
+    if (request.headers.origin && !isSameOrigin(request)) return void response.sendStatus(403);
     const password: unknown = request.body?.password;
-    const token = auth.login(typeof password === 'string' ? password : '');
+    if (typeof password !== 'string') return void response.sendStatus(400);
+    const token = auth.login(password);
     if (token === 'locked') return void response.sendStatus(429);
     if (token === null) return void response.sendStatus(401);
     response.cookie(SESSION_COOKIE, token, {
@@ -72,15 +76,13 @@ export const createApp = ({
     response.clearCookie(SESSION_COOKIE).sendStatus(204);
   });
 
-  app.get('/api/machines', requireSession, async (_request, response) => {
-    response.json(
-      await Promise.all(
-        machines.map(async (machine) => ({
-          ...toPublicMachine(machine),
-          online: await isReachable(machine),
-        })),
-      ),
-    );
+  app.get('/api/machines', requireSession, (_request, response) => {
+    response.json(machines.map(toPublicMachine));
+  });
+
+  app.get('/api/machines/online', requireSession, async (_request, response) => {
+    const reachable = await Promise.all(machines.map((machine) => isReachable(machine)));
+    response.json(machines.filter((_machine, index) => reachable[index]).map(({ id }) => id));
   });
 
   app.use(express.static(publicDir));
@@ -99,13 +101,14 @@ export const createApp = ({
 
     // Browsers let any site open a WebSocket here, so check who is asking.
     if (!isSameOrigin(request)) return refuse(403);
-    if (!auth.check(sessionToken(request))) return refuse(401);
+    const token = sessionToken(request);
+    if (!auth.check(token)) return refuse(401);
     const id = CONNECT_PATH.exec(request.url?.split('?')[0] ?? '')?.[1];
     const machine = machines.find((candidate) => candidate.id === id);
     if (!machine) return refuse(404);
 
     sockets.handleUpgrade(request, socket, head, (browser) => {
-      keepAlive(browser, heartbeatMs);
+      keepAlive(browser, heartbeatMs, () => auth.check(token));
       void openTunnel(browser, machine, guacd);
     });
   });
@@ -122,12 +125,13 @@ const sessionToken = (request: IncomingMessage): string | undefined =>
 const isSameOrigin = ({ headers }: IncomingMessage): boolean =>
   URL.parse(headers.origin ?? '')?.host === headers.host;
 
-/** Drops a browser that vanished without closing, so its remote session ends too. */
-const keepAlive = (browser: WebSocket, intervalMs: number): void => {
+/** Drops a browser that vanished without closing or whose session ended. */
+const keepAlive = (browser: WebSocket, intervalMs: number, isSignedIn: () => boolean): void => {
   let answered = true;
   browser.on('pong', () => (answered = true));
   browser.on('error', () => browser.terminate());
   const timer = setInterval(() => {
+    if (!isSignedIn()) return browser.close(CLOSE_SIGNED_OUT);
     if (!answered) return browser.terminate();
     answered = false;
     browser.ping();
