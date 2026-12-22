@@ -1,0 +1,73 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">farview</string>
+
+    <string name="unlock">Unlock</string>
+    <string name="locked_text">Your computers are locked.</string>
+    <string name="unlock_title">Unlock farview</string>
+    <string name="no_screen_lock">Set a screen lock on this phone first. It keeps your computers safe if the phone is lost.</string>
+    <string name="open_settings">Open settings</string>
+
+    <string name="computers">Computers</string>
+    <string name="no_computers">No computers yet</string>
+    <string name="no_computers_text">On a computer with farview, run “farview --pair” with the computer’s name, and scan the code it shows.</string>
+    <string name="scan">Scan code</string>
+    <string name="type_in">Type it in</string>
+    <string name="looking">Looking for it…</string>
+    <string name="ready">Ready</string>
+    <string name="not_reachable">Not reachable from this network</string>
+    <string name="edit">Edit</string>
+
+    <string name="new_computer">New computer</string>
+    <string name="edit_computer">Edit computer</string>
+    <string name="name">Name</string>
+    <string name="addresses">Addresses</string>
+    <string name="addresses_help">Several are fine, such as the local one and the Tailscale one. Separate them with spaces.</string>
+    <string name="port">Port</string>
+    <string name="username">User name</string>
+    <string name="password">Password</string>
+    <string name="password_kept">Leave empty to keep the saved one</string>
+    <string name="keyboard_layout">Keyboard layout of the computer</string>
+    <string name="save">Save</string>
+    <string name="remove">Remove</string>
+    <string name="remove_title">Remove %s?</string>
+    <string name="remove_text">Its address and password are deleted from this phone.</string>
+    <string name="cancel">Cancel</string>
+    <string name="back">Back</string>
+
+    <string name="scan_title">Scan the code</string>
+    <string name="scan_text">Run “farview --pair” with the computer’s name, and point the camera at the code.</string>
+    <string name="scan_other">This is not a farview code.</string>
+    <string name="camera_needed">Scanning needs the camera. You can allow it in the settings, or type the computer in.</string>
+
+    <string name="computer_screen">Screen of the computer</string>
+    <string name="connecting">Connecting to %s…</string>
+    <string name="keyboard">Keyboard</string>
+    <string name="trackpad">Trackpad</string>
+    <string name="touch">Touch</string>
+    <string name="paste">Paste</string>
+    <string name="close">Close</string>
+    <string name="close_title">Close the connection?</string>
+    <string name="close_text">The computer stays on, with everything open.</string>
+    <string name="stay">Stay</string>
+    <string name="nothing_to_paste">There is no text to paste.</string>
+    <plurals name="missing_characters">
+        <item quantity="one">The computer’s keyboard lacks %d character. Use Paste instead.</item>
+        <item quantity="other">The computer’s keyboard lacks %d characters. Use Paste instead.</item>
+    </plurals>
+
+    <string name="new_certificate">Is this your computer?</string>
+    <string name="new_certificate_text">This is the first connection to it. If you are not on your own network, compare this code with the one the computer shows.</string>
+    <string name="trust">Connect</string>
+    <string name="changed_certificate">This may not be your computer</string>
+    <string name="changed_certificate_text">It identifies itself differently than before. That happens after it is set up again, but also when someone pretends to be it. Your password was not sent.</string>
+    <string name="trust_anyway">Trust it from now on</string>
+
+    <string name="ended_closed">The computer closed the connection.</string>
+    <string name="ended_unreachable">%s does not answer. It may be off or asleep, or this phone is not on its network. Is Tailscale on?</string>
+    <string name="ended_login">The computer refused the user name or password.</string>
+    <string name="ended_lost">The connection was lost.</string>
+    <string name="ended_failed">The connection failed.</string>
+    <string name="password_lost">The saved password can no longer be read. Edit the computer and type it again.</string>
+    <string name="try_again">Try again</string>
+</resources>

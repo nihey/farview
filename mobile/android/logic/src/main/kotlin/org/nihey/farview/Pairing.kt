@@ -1,0 +1,43 @@
+package org.nihey.farview
+
+import kotlinx.serialization.SerialName
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.Json
+
+const val RDP_PORT = 3389
+
+/** A computer as "farview --pair" describes it in a QR code. */
+@Serializable
+data class Pairing(
+    val name: String,
+    /** The same computer on different networks, such as at home and over Tailscale. */
+    val hosts: List<String>,
+    val username: String,
+    val password: String,
+    val port: Int = RDP_PORT,
+    val keyboard: String? = null,
+    /** The SHA-256 fingerprint of its certificate, so the first connection is safe too. */
+    val certificate: String? = null,
+    @SerialName("farview") private val version: Int = PAIRING_VERSION,
+) {
+    init {
+        require(version == PAIRING_VERSION)
+        require(hosts.isNotEmpty() && hosts.none { it.isBlank() })
+        require(port in 1..65535)
+        require(certificate == null || FINGERPRINT.matches(certificate))
+    }
+}
+
+private const val PAIRING_VERSION = 1
+private val FINGERPRINT = Regex("([0-9a-fA-F]{2}:){31}[0-9a-fA-F]{2}")
+private val format = Json { ignoreUnknownKeys = true }
+
+/** Null when the text is not a farview code. */
+fun readPairing(text: String): Pairing? {
+    if ("\"farview\"" !in text) return null
+    return try {
+        format.decodeFromString<Pairing>(text)
+    } catch (_: IllegalArgumentException) {
+        null
+    }
+}
