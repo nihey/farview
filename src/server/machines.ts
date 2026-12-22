@@ -3,6 +3,31 @@ import { z } from 'zod';
 
 const DEFAULT_PORTS = { rdp: 3389, vnc: 5900 } as const;
 
+/** The layouts guacd can translate keys for. */
+const KEYBOARD_LAYOUTS = [
+  'cs-cz-qwertz',
+  'da-dk-qwerty',
+  'de-ch-qwertz',
+  'de-de-qwertz',
+  'en-gb-qwerty',
+  'en-us-qwerty',
+  'es-es-qwerty',
+  'fr-be-azerty',
+  'fr-ca-qwerty',
+  'fr-ch-qwertz',
+  'fr-fr-azerty',
+  'hu-hu-qwertz',
+  'it-it-qwerty',
+  'ja-jp-qwerty',
+  'no-no-qwerty',
+  'pl-pl-qwerty',
+  'pt-br-qwerty',
+  'pt-pt-qwerty',
+  'ro-ro-qwerty',
+  'sv-se-qwerty',
+  'tr-tr-qwerty',
+] as const;
+
 const machineSchema = z
   .strictObject({
     id: z.string().regex(/^[a-z0-9-]+$/, 'use lowercase letters, digits and dashes'),
@@ -14,6 +39,8 @@ const machineSchema = z
     password: z.string().min(1),
     /** RDP only: `sha256:ab:cd:...`. Without it, the host certificate is not verified. */
     certFingerprint: z.string().min(1).optional(),
+    /** RDP only: the layout set on the host. A wrong one loses accents and moves symbols. */
+    keyboardLayout: z.enum(KEYBOARD_LAYOUTS).default('en-us-qwerty'),
   })
   .transform((machine) => ({ ...machine, port: machine.port ?? DEFAULT_PORTS[machine.protocol] }));
 
@@ -64,6 +91,7 @@ export const connectionSettings = (machine: Machine): Record<string, string> => 
   return {
     ...target,
     security: 'nla',
+    'server-layout': machine.keyboardLayout,
     'disable-audio': 'true',
     ...(machine.certFingerprint
       ? { 'cert-fingerprints': machine.certFingerprint }

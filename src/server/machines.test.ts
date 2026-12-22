@@ -73,6 +73,13 @@ describe('connectionSettings', () => {
     expect(settings['ignore-cert']).toBeUndefined();
   });
 
+  it('tells guacd the keyboard layout of an RDP host', () => {
+    const machine = load([{ ...linux, keyboardLayout: 'pt-br-qwerty' }])[0]!;
+    expect(connectionSettings(machine)['server-layout']).toBe('pt-br-qwerty');
+    expect(connectionSettings(load([linux])[0]!)['server-layout']).toBe('en-us-qwerty');
+    expect(() => load([{ ...linux, keyboardLayout: 'br' }])).toThrow(/keyboardLayout/);
+  });
+
   it('sends the VNC user name and password', () => {
     const settings = connectionSettings(load([mac])[0]!);
     expect(settings).toMatchObject({ port: '5900', username: 'user', password: 'secret' });

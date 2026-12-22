@@ -78,6 +78,7 @@ beforeEach(async () => {
     port,
     username: 'user',
     password: 'machine-secret',
+    keyboardLayout: 'en-us-qwerty',
   });
   const publicDir = mkdtempSync(join(tmpdir(), 'farview-public-'));
   writeFileSync(join(publicDir, 'index.html'), '<title>farview</title>');
