@@ -1,0 +1,12 @@
+node_modules/
+dist/
+coverage/
+*.log
+
+# Private: never commit real machines, credentials or certificates
+.env*
+!.env.example
+machines.json
+*.pem
+*.key
+*.crt
