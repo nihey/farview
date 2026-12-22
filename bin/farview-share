@@ -1,0 +1,433 @@
+#!/usr/bin/python3
+"""Share every monitor of this GNOME computer, one per port, for farview.
+
+GNOME's own sharing only shows the main monitor. This starts a screen server (FreeRDP's) for a
+monitor when someone connects to its port, and stops it when they leave, so nothing is recorded
+in between. By default only devices on your Tailscale network can connect.
+"""
+
+from __future__ import annotations
+
+import argparse
+import asyncio
+import contextlib
+import ctypes
+import getpass
+import ipaddress
+import os
+import shutil
+import signal
+import socket
+import struct
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+DATA = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share") / "farview"
+CONFIG = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config")
+SETTINGS = CONFIG / "farview-share"
+LOGIN = SETTINGS / "login"
+# Where the screen server looks for them, inside the folder it is told to use for settings.
+CERTIFICATES = SETTINGS / "freerdp/shadow"
+SERVICE = "farview-share.service"
+
+TAILSCALE = ipaddress.ip_network("100.64.0.0/10")
+MONITORS = 4
+HELLO_TIMEOUT_SECONDS = 10
+START_TIMEOUT_SECONDS = 10
+RDP_FIRST_BYTE = 0x03
+OVERRIDE_REDIRECT = 1 << 9  # of X11: no window manager for this window
+CHUNK = 256 * 1024
+
+UNIT = """\
+[Unit]
+Description=Share the monitors of this computer for farview
+PartOf=graphical-session.target
+After=graphical-session.target
+
+[Service]
+ExecStart={command}
+Restart=on-failure
+RestartSec=10
+
+[Install]
+WantedBy=graphical-session.target
+"""
+
+
+class ShareError(Exception):
+    """A problem to show without a stack trace."""
+
+
+class TopWindow:
+    """A single pixel just outside the screen, on top of every window.
+
+    On X11, GNOME shows the window on top straight on the screen when it fills a monitor, and
+    records black in its place. While another window is above it, it does not.
+    """
+
+    def __init__(self) -> None:
+        self.x11 = self.display = None
+        if os.environ.get("WAYLAND_DISPLAY") or not os.environ.get("DISPLAY"):
+            return
+        try:
+            self.x11 = ctypes.CDLL("libX11.so.6")
+        except OSError:
+            return
+        number, pointer = ctypes.c_ulong, ctypes.c_void_p
+        self.x11.XOpenDisplay.restype = pointer
+        self.x11.XCloseDisplay.argtypes = [pointer]
+        self.x11.XDefaultRootWindow.argtypes = [pointer]
+        self.x11.XDefaultRootWindow.restype = number
+        self.x11.XCreateSimpleWindow.argtypes = [
+            pointer,
+            number,
+            *[ctypes.c_int] * 5,
+            number,
+            number,
+        ]
+        self.x11.XCreateSimpleWindow.restype = number
+        self.x11.XChangeWindowAttributes.argtypes = [pointer, number, number, pointer]
+        self.x11.XMapRaised.argtypes = [pointer, number]
+        self.x11.XSync.argtypes = [pointer, ctypes.c_int]
+
+    def show(self) -> None:
+        if not self.x11 or self.display:
+            return
+        self.display = self.x11.XOpenDisplay(None)
+        if not self.display:
+            return
+        root = self.x11.XDefaultRootWindow(self.display)
+        window = self.x11.XCreateSimpleWindow(self.display, root, -1, -1, 1, 1, 0, 0, 0)
+        attributes = WindowAttributes(override_redirect=True)
+        self.x11.XChangeWindowAttributes(
+            self.display, window, OVERRIDE_REDIRECT, ctypes.byref(attributes)
+        )
+        self.x11.XMapRaised(self.display, window)
+        self.x11.XSync(self.display, False)
+
+    def hide(self) -> None:
+        if self.display:
+            self.x11.XCloseDisplay(self.display)
+            self.display = None
+
+
+class WindowAttributes(ctypes.Structure):
+    """XSetWindowAttributes, of X11."""
+
+    _fields_ = [
+        ("background_pixmap", ctypes.c_ulong),
+        ("background_pixel", ctypes.c_ulong),
+        ("border_pixmap", ctypes.c_ulong),
+        ("border_pixel", ctypes.c_ulong),
+        ("bit_gravity", ctypes.c_int),
+        ("win_gravity", ctypes.c_int),
+        ("backing_store", ctypes.c_int),
+        ("backing_planes", ctypes.c_ulong),
+        ("backing_pixel", ctypes.c_ulong),
+        ("save_under", ctypes.c_int),
+        ("event_mask", ctypes.c_long),
+        ("do_not_propagate_mask", ctypes.c_long),
+        ("override_redirect", ctypes.c_int),
+        ("colormap", ctypes.c_ulong),
+        ("cursor", ctypes.c_ulong),
+    ]
+
+
+class Monitor:
+    """One monitor, and the server that records it while someone watches."""
+
+    def __init__(self, number: int, options: argparse.Namespace, folder: Path) -> None:
+        self.number = number
+        self.options = options
+        self.folder = folder
+        self.starts = 0
+        self.socket = folder
+        self.process: asyncio.subprocess.Process | None = None
+        self.top_window = TopWindow()
+        self.starting = asyncio.Lock()
+        self.watching = 0
+        self.stopping: asyncio.TimerHandle | None = None
+
+    async def welcome(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        visitor = ipaddress.ip_address(writer.get_extra_info("peername")[0])
+        try:
+            if not any(visitor in network for network in self.options.networks):
+                return
+            # The phone apps connect and leave again to see whether the computer is on.
+            hello = await asyncio.wait_for(reader.read(CHUNK), HELLO_TIMEOUT_SECONDS)
+            if not hello or hello[0] != RDP_FIRST_BYTE:
+                return
+            with self.kept_running():
+                await self.serve(hello, reader, writer)
+        except (OSError, asyncio.TimeoutError):
+            pass
+        finally:
+            writer.close()
+
+    @contextlib.contextmanager
+    def kept_running(self):
+        self.watching += 1
+        if self.stopping:
+            self.stopping.cancel()
+        try:
+            yield
+        finally:
+            self.watching -= 1
+            if not self.watching:
+                loop = asyncio.get_running_loop()
+                self.stopping = loop.call_later(self.options.linger, self.stop)
+
+    async def serve(
+        self, hello: bytes, reader: asyncio.StreamReader, writer: asyncio.StreamWriter
+    ) -> None:
+        async with self.starting:
+            server = await self.connect()
+        if not server:
+            print(f"monitor {self.number} cannot be shown now", file=sys.stderr, flush=True)
+            return
+        server_reader, server_writer = server
+        server_writer.write(hello)
+        directions = [
+            asyncio.create_task(copy(reader, server_writer)),
+            asyncio.create_task(copy(server_reader, writer)),
+        ]
+        try:
+            await asyncio.wait(directions, return_when=asyncio.FIRST_COMPLETED)
+        finally:
+            for each in directions:
+                each.cancel()
+            server_writer.close()
+
+    async def connect(self) -> tuple[asyncio.StreamReader, asyncio.StreamWriter] | None:
+        """Starts the server if it is not running. None if it does not start."""
+        self.top_window.show()
+        if not self.process or self.process.returncode is not None:
+            # A new name each time: the one before may still be leaving, and removes its own.
+            self.starts += 1
+            self.socket = self.folder / f"{self.number}-{self.starts}"
+            self.process = await asyncio.create_subprocess_exec(
+                self.options.server,
+                f"/ipc-socket:{self.socket}",
+                f"/monitors:{self.number - 1}",
+                f"/sam-file:{LOGIN}",
+                "/sec:nla",
+                env={**os.environ, "XDG_CONFIG_HOME": str(SETTINGS), "WLOG_LEVEL": "ERROR"},
+                stdin=asyncio.subprocess.DEVNULL,
+            )
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + START_TIMEOUT_SECONDS
+        while self.process.returncode is None and loop.time() < deadline:
+            with contextlib.suppress(OSError):
+                return await asyncio.open_unix_connection(self.socket)
+            await asyncio.sleep(0.02)
+        return None
+
+    def stop(self) -> None:
+        if self.process and self.process.returncode is None:
+            with contextlib.suppress(ProcessLookupError):
+                self.process.terminate()
+            # A new visitor gets a new server, even while this one is still leaving.
+            asyncio.ensure_future(end(self.process))
+        self.process = None
+        self.top_window.hide()
+
+
+async def end(process: asyncio.subprocess.Process) -> None:
+    """Some servers wait for GNOME before they leave, and GNOME may not answer."""
+    try:
+        await asyncio.wait_for(process.wait(), 5)
+    except asyncio.TimeoutError:
+        with contextlib.suppress(ProcessLookupError):
+            process.kill()
+
+
+async def copy(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+    with contextlib.suppress(OSError):
+        while data := await reader.read(CHUNK):
+            writer.write(data)
+            await writer.drain()
+
+
+async def share(options: argparse.Namespace) -> None:
+    stopped = asyncio.Event()
+    for number in (signal.SIGTERM, signal.SIGINT):
+        asyncio.get_running_loop().add_signal_handler(number, stopped.set)
+
+    with tempfile.TemporaryDirectory(
+        prefix="farview-share-", dir=os.environ.get("XDG_RUNTIME_DIR")
+    ) as folder:
+        monitors = [Monitor(number, options, Path(folder)) for number in range(1, MONITORS + 1)]
+        doors = []
+        for monitor in monitors:
+            port = options.port + monitor.number - 1
+            try:
+                doors.append(await asyncio.start_server(monitor.welcome, options.address, port))
+            except OSError as error:
+                raise ShareError(
+                    f"cannot listen on port {port}: {os.strerror(error.errno)}. "
+                    "Is GNOME's own remote desktop on?"
+                ) from None
+        print(f"sharing on ports {options.port} to {port}", flush=True)
+        await stopped.wait()
+        for door in doors:
+            door.close()
+        running = [each.process for each in monitors if each.process]
+        for monitor in monitors:
+            monitor.stop()
+        await asyncio.gather(*(end(process) for process in running))
+
+
+def tailscale_address() -> str:
+    tailscale = shutil.which("tailscale")
+    answer = ""
+    if tailscale:
+        found = subprocess.run([tailscale, "ip", "-4"], capture_output=True, text=True)
+        answer = found.stdout.strip() if found.returncode == 0 else ""
+    if not answer:
+        raise ShareError("Tailscale is not connected. Connect it, or choose an --address.")
+    return answer.split()[0]
+
+
+def allowed_networks(options: argparse.Namespace) -> list:
+    if options.networks:
+        return options.networks
+    if ipaddress.ip_address(options.address) in TAILSCALE:
+        return [TAILSCALE]
+    return [ipaddress.ip_network("0.0.0.0/0"), ipaddress.ip_network("::/0")]
+
+
+def nt_hash(password: str) -> str:
+    """How the login file keeps a password: MD4, which Python may lack. It is a weak hash, so use a
+    long random password and keep the file private."""
+    data = password.encode("utf-16-le")
+    bits = 8 * len(data)
+    data += b"\x80" + b"\0" * ((55 - len(data)) % 64) + struct.pack("<Q", bits)
+
+    def turn(value: int, by: int) -> int:
+        value &= 0xFFFFFFFF
+        return (value << by | value >> (32 - by)) & 0xFFFFFFFF
+
+    # For each round: its function, its constant, its shifts and the order of the words.
+    rounds = (
+        (lambda x, y, z: x & y | ~x & z, 0, (3, 7, 11, 19), range(16)),
+        (
+            lambda x, y, z: x & y | x & z | y & z,
+            0x5A827999,
+            (3, 5, 9, 13),
+            [column + row for column in range(4) for row in (0, 4, 8, 12)],
+        ),
+        (
+            lambda x, y, z: x ^ y ^ z,
+            0x6ED9EBA1,
+            (3, 9, 11, 15),
+            [row + column for row in (0, 2, 1, 3) for column in (0, 8, 4, 12)],
+        ),
+    )
+    state = (0x67452301, 0xEFCDAB89, 0x98BADCFE, 0x10325476)
+    for start in range(0, len(data), 64):
+        words = struct.unpack_from("<16I", data, start)
+        a, b, c, d = state
+        for mix, constant, shifts, order in rounds:
+            for step, word in enumerate(order):
+                turned = turn(a + mix(b, c, d) + words[word] + constant, shifts[step % 4])
+                a, b, c, d = d, turned, b, c
+        state = tuple((old + new) & 0xFFFFFFFF for old, new in zip(state, (a, b, c, d)))
+    return struct.pack("<4I", *state).hex()
+
+
+def write_private(path: Path, content: str) -> None:
+    descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(descriptor, "w") as file:
+        file.write(content)
+
+
+def make_certificate() -> None:
+    CERTIFICATES.mkdir(parents=True, exist_ok=True)
+    key, certificate = CERTIFICATES / "shadow.key", CERTIFICATES / "shadow.crt"
+    if key.exists() and certificate.exists():
+        return
+    previous = os.umask(0o077)
+    try:
+        subprocess.run(
+            ["openssl", "req", "-x509", "-newkey", "rsa:4096", "-nodes", "-days", "3650"]
+            + ["-subj", f"/CN={socket.gethostname()}", "-keyout", key, "-out", certificate],
+            check=True,
+            capture_output=True,
+        )
+    except (OSError, subprocess.CalledProcessError):
+        raise ShareError("openssl could not make a certificate. Is it installed?") from None
+    finally:
+        os.umask(previous)
+
+
+def set_up(options: argparse.Namespace) -> None:
+    username = options.setup
+    if not username.replace("-", "").isalnum():
+        raise ShareError("the user name may only have letters, digits and dashes.")
+    if sys.stdin.isatty():
+        password = getpass.getpass("Choose a password for connecting to this computer: ")
+    else:
+        password = sys.stdin.readline().rstrip("\n")
+    if not password:
+        raise ShareError("the password is empty.")
+
+    SETTINGS.mkdir(mode=0o700, parents=True, exist_ok=True)
+    SETTINGS.chmod(0o700)
+    make_certificate()
+    write_private(LOGIN, f"{username}:::{nt_hash(password)}:::\n")
+
+    command = [str(Path(__file__).resolve()), "--port", str(options.port)]
+    command += ["--server", str(options.server)]
+    if options.address:
+        command += ["--address", options.address]
+    for network in options.networks or []:
+        command += ["--from", str(network)]
+    unit = CONFIG / "systemd/user" / SERVICE
+    unit.parent.mkdir(parents=True, exist_ok=True)
+    unit.write_text(UNIT.format(command=" ".join(f'"{each}"' for each in command)))
+    for action in (["daemon-reload"], ["enable", SERVICE], ["restart", SERVICE]):
+        if subprocess.run(["systemctl", "--user", *action]).returncode != 0:
+            raise ShareError(f"systemctl --user {' '.join(action)} failed.")
+    print(f"Sharing is on. To turn it off: systemctl --user disable --now {SERVICE}")
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(prog="farview-share", description=__doc__.split("\n")[0])
+    parser.add_argument(
+        "--setup",
+        metavar="USER",
+        help="set the user name and password for connecting, and start sharing at every login",
+    )
+    parser.add_argument("--address", help="where to listen; your Tailscale address if left out")
+    parser.add_argument(
+        "--from",
+        dest="networks",
+        metavar="NETWORK",
+        type=ipaddress.ip_network,
+        action="append",
+        help="who may connect, such as 192.168.0.0/24; can be repeated",
+    )
+    parser.add_argument("--port", type=int, default=3389, help="of the main monitor; others follow")
+    parser.add_argument("--server", type=Path, default=DATA / "screen-server")
+    parser.add_argument("--linger", type=float, default=5, help=argparse.SUPPRESS)
+    options = parser.parse_args()
+
+    if not options.server.exists():
+        raise ShareError(
+            f"{options.server} does not exist. Run hosts/build-screen-server.sh first."
+        )
+    if options.setup:
+        set_up(options)
+        return
+    options.address = options.address or tailscale_address()
+    options.networks = allowed_networks(options)
+    asyncio.run(share(options))
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except ShareError as error:
+        sys.exit(f"farview-share: {error}")
