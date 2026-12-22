@@ -44,6 +44,7 @@ class FarviewCase(unittest.TestCase):
         self.host = socket.create_server(("127.0.0.1", 0))
         self.addCleanup(self.host.close)
         self.port = self.host.getsockname()[1]
+        self.environment: dict = {}
         self.install("remmina", FAKE_REMMINA)
         self.write_machines(
             self.machine("linux"),
@@ -71,16 +72,24 @@ class FarviewCase(unittest.TestCase):
         path.write_text(script)
         path.chmod(0o755)
 
-    def farview(self, *arguments: str) -> subprocess.CompletedProcess:
-        env = {
+    def env(self) -> dict:
+        return {
             # Not /usr/bin, which may hold the real Remmina.
             "PATH": str(self.dir),
             "HOME": str(self.dir),
             "LOG": str(self.dir / "log"),
             "FARVIEW_MACHINES": str(self.dir / "machines.json"),
+            **self.environment,
         }
+
+    def farview(self, *arguments: str, **options: object) -> subprocess.CompletedProcess:
         return subprocess.run(
-            [COMMAND, *arguments], env=env, capture_output=True, text=True, timeout=20
+            [COMMAND, *arguments],
+            env=self.env(),
+            capture_output=True,
+            text=True,
+            timeout=20,
+            **options,
         )
 
     def profile(self, id: str) -> Path:
@@ -106,6 +115,60 @@ class FarviewCase(unittest.TestCase):
         self.assertRegex(result.stderr, f"^farview: .*{message}")
         self.assertNotIn(SECRET, result.stderr)
         self.assertNotIn(" -c ", self.logged("args"))
+
+
+class AnsweringCase(FarviewCase):
+    """Its computers show a certificate, as real ones do before the login."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.turned_away = 0
+        self.certificate = self.answer_like_a_computer()
+
+    def answer_like_a_computer(self) -> bytes:
+        """The start of RDP: agree on TLS, then show a certificate."""
+        key, certificate = self.dir / "key.pem", self.dir / "certificate.pem"
+        subprocess.run(
+            [
+                "openssl",
+                "req",
+                "-x509",
+                "-newkey",
+                "ec",
+                "-pkeyopt",
+                "ec_paramgen_curve:prime256v1",
+                "-nodes",
+                "-subj",
+                "/CN=test",
+            ]
+            + ["-keyout", key, "-out", certificate],
+            check=True,
+            capture_output=True,
+        )
+        context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        context.load_cert_chain(certificate, key)
+
+        def serve() -> None:
+            while True:
+                try:
+                    client, _ = self.host.accept()
+                except OSError:
+                    return
+                with client:
+                    if len(client.recv(64)) < 19:
+                        continue
+                    if self.turned_away:
+                        self.turned_away -= 1
+                        continue
+                    client.sendall(bytes.fromhex("030000130ed000001234000200080002000000"))
+                    try:
+                        with context.wrap_socket(client, server_side=True) as secure:
+                            secure.recv(1)
+                    except OSError:
+                        pass
+
+        threading.Thread(target=serve, daemon=True).start()
+        return ssl.PEM_cert_to_DER_cert(certificate.read_text())
 
 
 class FarviewTest(FarviewCase):
@@ -277,57 +340,10 @@ class FreeRdpTest(FarviewCase):
         self.assert_refused(self.farview("mac"), "needs Remmina")
 
 
-class PairTest(FarviewCase):
+class PairTest(AnsweringCase):
     def setUp(self) -> None:
         super().setUp()
         self.install("qrencode", FAKE_QRENCODE)
-        self.turned_away = 0
-        self.certificate = self.answer_like_a_computer()
-
-    def answer_like_a_computer(self) -> bytes:
-        """The start of RDP: agree on TLS, then show a certificate."""
-        key, certificate = self.dir / "key.pem", self.dir / "certificate.pem"
-        subprocess.run(
-            [
-                "openssl",
-                "req",
-                "-x509",
-                "-newkey",
-                "ec",
-                "-pkeyopt",
-                "ec_paramgen_curve:prime256v1",
-                "-nodes",
-                "-subj",
-                "/CN=test",
-            ]
-            + ["-keyout", key, "-out", certificate],
-            check=True,
-            capture_output=True,
-        )
-        context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
-        context.load_cert_chain(certificate, key)
-
-        def serve() -> None:
-            while True:
-                try:
-                    client, _ = self.host.accept()
-                except OSError:
-                    return
-                with client:
-                    if len(client.recv(64)) < 19:
-                        continue
-                    if self.turned_away:
-                        self.turned_away -= 1
-                        continue
-                    client.sendall(bytes.fromhex("030000130ed000001234000200080002000000"))
-                    try:
-                        with context.wrap_socket(client, server_side=True) as secure:
-                            secure.recv(1)
-                    except OSError:
-                        pass
-
-        threading.Thread(target=serve, daemon=True).start()
-        return ssl.PEM_cert_to_DER_cert(certificate.read_text())
 
     def test_shows_a_code_with_all_the_phone_needs(self) -> None:
         self.write_machines(self.machine("linux", keyboard="br"))

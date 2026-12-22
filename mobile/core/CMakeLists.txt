@@ -11,6 +11,9 @@ if(NOT EXISTS "${FARVIEW_DEPS}/lib/libfreerdp3.a")
 endif()
 
 add_library(farview SHARED farview.c keymaps.c)
+if(NOT ANDROID)
+  target_sources(farview PRIVATE picture.c) # for agents
+endif()
 set_target_properties(farview PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED ON)
 target_compile_options(farview PRIVATE -Wall -Wextra)
 target_include_directories(farview PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")

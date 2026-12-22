@@ -5,136 +5,57 @@
 Environment: FARVIEW_LIBRARY (libfarview.so), FARVIEW_DESKTOP (its folder), FARVIEW_PORT.
 """
 
-import ctypes
+import base64
 import json
 import os
+import pty
 import socket
 import subprocess
-import threading
+import sys
+import tempfile
 import time
 import unittest
-from ctypes import (
-    CFUNCTYPE,
-    POINTER,
-    Structure,
-    c_bool,
-    c_char_p,
-    c_int,
-    c_uint16,
-    c_uint32,
-    c_void_p,
-)
 from pathlib import Path
 
-BUILD = Path(__file__).resolve().parents[2] / ".build"
+ROOT = Path(__file__).resolve().parents[3]
+BUILD = ROOT / "mobile/.build"
+os.environ.setdefault("FARVIEW_LIBRARY", str(BUILD / "core/libfarview.so"))
+sys.path.insert(0, str(ROOT))
+
+from farview import session as farview  # noqa: E402
+from farview.session import (  # noqa: E402
+    CERTIFICATE_REFUSED,
+    CLOSED,
+    LEFT,
+    LOGIN_REFUSED,
+    MIDDLE,
+    RIGHT,
+    UNREACHABLE,
+)
+
 DESKTOP = Path(os.environ.get("FARVIEW_DESKTOP", BUILD / "desktop"))
 PORT = int(os.environ.get("FARVIEW_PORT", 3390))
-KEYBOARD = b"br"  # the default of test-desktop.sh
-CLOSED, UNREACHABLE, LOGIN_REFUSED, CERTIFICATE_REFUSED, LOST = range(5)
-LEFT, MIDDLE, RIGHT = 1, 2, 3
+KEYBOARD = "br"  # the default of test-desktop.sh
 ESCAPE, CONTROL, KEY_A, KEY_C, KEY_V, BACKSPACE = 0x01, 0x1D, 0x1E, 0x2E, 0x2F, 0x0E
 
-Certificate = CFUNCTYPE(c_bool, c_void_p, c_char_p)
-Rectangle = CFUNCTYPE(None, c_void_p, c_int, c_int, c_int, c_int)
-Size = CFUNCTYPE(None, c_void_p, c_int, c_int)
-Text = CFUNCTYPE(None, c_void_p, c_char_p)
-Ended = CFUNCTYPE(None, c_void_p, c_int)
+
+def password_of_desktop() -> str:
+    return (DESKTOP / "password").read_text().strip()
 
 
-class Config(Structure):
-    _fields_ = [
-        ("host", c_char_p),
-        ("port", c_uint16),
-        ("username", c_char_p),
-        ("password", c_char_p),
-        ("keyboard", c_char_p),
-        ("width", c_uint32),
-        ("height", c_uint32),
-    ]
-
-
-class Callbacks(Structure):
-    _fields_ = [
-        ("certificate", Certificate),
-        ("resized", Size),
-        ("painted", Rectangle),
-        ("clipboard", Text),
-        ("ended", Ended),
-    ]
-
-
-def load() -> ctypes.CDLL:
-    library = ctypes.CDLL(os.environ.get("FARVIEW_LIBRARY", str(BUILD / "core/libfarview.so")))
-    library.fv_open.restype = c_void_p
-    library.fv_open.argtypes = [POINTER(Config), POINTER(Callbacks), c_void_p]
-    library.fv_close.argtypes = [c_void_p]
-    library.fv_read.argtypes = [c_void_p, c_void_p] + [c_int] * 5
-    library.fv_move.argtypes = [c_void_p, c_int, c_int]
-    library.fv_press.argtypes = [c_void_p, c_int, c_bool, c_int, c_int]
-    library.fv_scroll.argtypes = [c_void_p, c_int, c_int]
-    library.fv_key.argtypes = [c_void_p, c_int, c_bool]
-    library.fv_keyboard.restype = c_char_p
-    library.fv_type.argtypes = [c_void_p, c_char_p]
-    library.fv_copy.argtypes = [c_void_p, c_char_p]
-    return library
-
-
-class Session:
+class Session(farview.Session):
     def __init__(
         self, port: int = PORT, password: "str | None" = None, accept: bool = True
     ) -> None:
-        self.library = load()
-        self.accept = accept
         self.fingerprints: list = []
-        self.size = (0, 0)
-        self.pixels = bytearray()
-        self.copied: list = []
-        self.end: "int | None" = None
-        self.changed = threading.Condition()
-        self.callbacks = Callbacks(
-            Certificate(self._certificate),
-            Size(self._resized),
-            Rectangle(self._painted),
-            Text(self._clipboard),
-            Ended(self._ended),
-        )
+
+        def trust(fingerprint: str) -> bool:
+            self.fingerprints.append(fingerprint)
+            return accept
+
         if password is None:
-            password = (DESKTOP / "password").read_text().strip()
-        config = Config(b"127.0.0.1", port, b"test", password.encode(), KEYBOARD, 1280, 800)
-        self.handle = self.library.fv_open(config, self.callbacks, None)
-
-    def _certificate(self, _user: object, fingerprint: bytes) -> bool:
-        self.fingerprints.append(fingerprint.decode())
-        return self.accept
-
-    def _resized(self, _user: object, width: int, height: int) -> None:
-        with self.changed:
-            self.size = (width, height)
-            self.pixels = bytearray(width * height * 4)
-            self.changed.notify_all()
-
-    def _painted(self, _user: object, x: int, y: int, width: int, height: int) -> None:
-        with self.changed:
-            stride = self.size[0] * 4
-            target = (ctypes.c_char * len(self.pixels)).from_buffer(self.pixels)
-            address = ctypes.addressof(target) + y * stride + x * 4
-            self.library.fv_read(self.handle, address, stride, x, y, width, height)
-            del target
-            self.changed.notify_all()
-
-    def _clipboard(self, _user: object, text: bytes) -> None:
-        with self.changed:
-            self.copied.append(text.decode())
-            self.changed.notify_all()
-
-    def _ended(self, _user: object, reason: int) -> None:
-        with self.changed:
-            self.end = reason
-            self.changed.notify_all()
-
-    def wait(self, condition: object, seconds: float = 15) -> bool:
-        with self.changed:
-            return self.changed.wait_for(condition, seconds)
+            password = password_of_desktop()
+        super().__init__("127.0.0.1", port, "test", password, KEYBOARD, trust)
 
     def pixel(self, x: int, y: int) -> tuple:
         start = (y * self.size[0] + x) * 4
@@ -153,11 +74,6 @@ class Session:
         self.library.fv_key(self.handle, CONTROL, True)
         self.tap(scancode)
         self.library.fv_key(self.handle, CONTROL, False)
-
-    def close(self) -> None:
-        if self.handle:
-            self.library.fv_close(self.handle)
-            self.handle = None
 
 
 def desktop() -> dict:
@@ -222,26 +138,34 @@ class BusyTest(unittest.TestCase):
             self.assertIsNone(end)
 
 
+def ready_desktop() -> Session:
+    """Opens a session and waits until the desktop, which may have just started, takes keys."""
+    session = Session()
+
+    def shown() -> bool:
+        return bool(session.size[0]) and session.is_red(1200, 150)
+
+    for _ in range(6):
+        if session.wait(shown, 4):
+            break
+        session.tap(ESCAPE)  # a desktop that has just started shows its overview
+    if not shown():
+        session.close()
+        raise AssertionError(f"no picture: {session.size}, ended {session.end}")
+    # A desktop that has just started drops keys until its input method is up.
+    deadline = time.monotonic() + 30
+    while not desktop()["text"] and time.monotonic() < deadline:
+        session.tap(KEY_A)
+        time.sleep(0.5)
+    return session
+
+
 class DesktopTest(unittest.TestCase):
     session: Session
 
     @classmethod
     def setUpClass(cls) -> None:
-        cls.session = Session()
-        session = cls.session
-        shown = lambda: session.size[0] and session.is_red(1200, 150)  # noqa: E731
-        for _ in range(6):
-            if session.wait(shown, 4):
-                break
-            session.tap(ESCAPE)  # a desktop that has just started shows its overview
-        if not shown():
-            cls.session.close()
-            raise AssertionError(f"no picture: {cls.session.size}, ended {cls.session.end}")
-        # A desktop that has just started drops keys until its input method is up.
-        deadline = time.monotonic() + 30
-        while not desktop()["text"] and time.monotonic() < deadline:
-            session.tap(KEY_A)
-            time.sleep(0.5)
+        cls.session = ready_desktop()
 
     @classmethod
     def tearDownClass(cls) -> None:
@@ -339,6 +263,94 @@ class DesktopTest(unittest.TestCase):
         self.session.shortcut(KEY_A)
         self.session.shortcut(KEY_C)
         self.assertTrue(self.session.wait(lambda: text in self.session.copied), self.session.copied)
+
+
+class AgentTest(unittest.TestCase):
+    """The whole way of an agent: the command and the MCP server, on the real desktop."""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        folder = tempfile.TemporaryDirectory(prefix="farview-agent-")
+        cls.addClassCleanup(folder.cleanup)
+        cls.folder = Path(folder.name)
+        machine = {"id": "desk", "name": "Desk", "protocol": "rdp", "host": "127.0.0.1"}
+        login = {"port": PORT, "username": "test", "password": password_of_desktop()}
+        machines = cls.folder / "machines.json"
+        machines.write_text(json.dumps([{**machine, **login, "keyboard": KEYBOARD}]))
+        cls.env = {
+            **os.environ,
+            "XDG_DATA_HOME": str(cls.folder),
+            "FARVIEW_MACHINES": str(machines),
+        }
+        cls.command = [str(ROOT / "bin/farview")]
+        ready_desktop().close()
+        person, terminal = pty.openpty()  # a person allows it, at a terminal
+        os.write(person, b"y\n")
+        cls.farview("desk", "--agents", "allow", stdin=terminal)
+        os.close(person)
+        os.close(terminal)
+
+    @classmethod
+    def farview(cls, *arguments: str, stdin: int = subprocess.DEVNULL) -> str:
+        result = subprocess.run(
+            cls.command + list(arguments),
+            env=cls.env,
+            stdin=stdin,
+            capture_output=True,
+            text=True,
+            timeout=60,
+        )
+        assert result.returncode == 0, result.stderr
+        return result.stdout
+
+    def test_types_with_one_command(self) -> None:
+        text = "um agente: não é fácil?"
+        picture = self.folder / "screen.png"
+        clear = ["click", "400", "500", "key", "ctrl+a", "key", "backspace"]
+        self.farview("desk", *clear, "type", text, "look", str(picture))
+        self.assertTrue(eventually(lambda: desktop()["text"] == text), desktop()["text"])
+        self.assertGreater(picture.stat().st_size, 2000)
+        copied = self.farview(
+            "desk", "click", "400", "500", "key", "ctrl+a", "key", "ctrl+c", "paste"
+        )
+        self.assertEqual(copied, text + "\n")
+
+    def test_works_over_mcp(self) -> None:
+        clicks = len(desktop()["clicks"])
+        calls = [
+            ("click", {"x": 1100, "y": 30, "button": "right"}),
+            ("click", {"x": 400, "y": 500}),
+            ("press_keys", {"keys": "ctrl+a"}),
+            ("write_clipboard", {"text": "colado 😀"}),
+            ("press_keys", {"keys": "ctrl+v"}),
+        ]
+        requests = [
+            {
+                "jsonrpc": "2.0",
+                "id": id,
+                "method": "tools/call",
+                "params": {"name": name, "arguments": {"computer": "desk", **arguments}},
+            }
+            for id, (name, arguments) in enumerate(calls)
+        ]
+        server = subprocess.run(
+            self.command + ["--mcp"],
+            env=self.env,
+            input="".join(json.dumps(each) + "\n" for each in requests),
+            capture_output=True,
+            text=True,
+            timeout=60,
+        )
+        answers = [json.loads(line)["result"] for line in server.stdout.splitlines()]
+        self.assertEqual([each.get("isError") for each in answers], [None] * len(calls), answers)
+        self.assertEqual(answers[0]["content"][0]["text"], "Desk, 1280x800")
+        image = base64.b64decode(answers[0]["content"][1]["data"])
+        self.assertTrue(image.startswith(b"\x89PNG"))
+        self.assertTrue(eventually(lambda: desktop()["text"] == "colado 😀"), desktop()["text"])
+        got = desktop()["clicks"][clicks]
+        self.assertEqual(got[0], RIGHT)
+        self.assertAlmostEqual(got[1], 1100, delta=1)
+        self.assertAlmostEqual(got[2], 30, delta=1)
 
 
 if __name__ == "__main__":

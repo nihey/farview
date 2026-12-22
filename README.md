@@ -9,6 +9,9 @@ farview office       # open one in a window
 farview office -f    # open it in full screen
 farview office -m 2  # open its second monitor
 farview office --pair   # show a code that adds it to the phone app
+
+farview office click 640 400 type "Good morning" look screen.png    # for agents and scripts
+farview --mcp        # the same for agents that speak MCP
 ```
 
 - Mouse, keyboard and clipboard text in both directions.
@@ -19,6 +22,7 @@ farview office --pair   # show a code that adds it to the phone app
 - Connects straight to the computer with [Remmina](https://remmina.org), or [FreeRDP](https://www.freerdp.com)
   on a Mac, over your local network or [Tailscale](https://tailscale.com).
 - [Native apps](#phone-apps) for Android and iPhone do the same from a phone.
+- [Agents](#agents) such as Claude Code and Codex can use the computers you allow, several at once.
 
 | Computer to control        | Status                                                           |
 | -------------------------- | ---------------------------------------------------------------- |
@@ -135,6 +139,67 @@ also type the details in.
 - The keyboard types letters with accents, and has Ctrl, Alt, Super, Tab, Esc and arrows.
 - The app opens with the phone's fingerprint, face or passcode, and locks again after a minute away.
 
+## Agents
+
+Agents such as Claude Code and Codex can see and control the same Linux computers, with a command or
+over [MCP](https://modelcontextprotocol.io), without opening a window. One agent can use several
+computers at the same time, and several agents can work on one computer each.
+
+On the Linux computer where the agents run:
+
+```bash
+sudo apt install build-essential cmake curl
+hosts/build-library.sh           # once; FreeRDP and OpenSSL, takes some minutes
+skills/install.sh                # the skills and the MCP server, for Claude Code and Codex
+farview office --agents allow    # for each computer that agents may use
+```
+
+Then ask an agent, for example: "Use farview to check whether the backup on the office computer is done."
+
+`--agents allow` shows the fingerprint of the computer's certificate and asks you. Compare it as described
+under [Security](#security). Agents are then refused, before the password is sent, if the computer
+shows another one. It only works in a terminal, so an agent cannot give itself permission. `--agents deny` takes the permission back at once, also from an agent that is working.
+
+**The command.** Several actions in one command run in order, in one session:
+
+```bash
+farview office look screen.png
+farview office click 640 400 type "Good morning" key ctrl+s wait 1 look screen.png
+farview office -m 2 zoom 900 300 400 200 detail.png
+```
+
+`farview --help` lists all actions. Places are in the pixels of the picture that `look` saves. It is
+smaller than a big screen, because agents shrink big pictures themselves and then click in the wrong
+place.
+
+**MCP.** `skills/install.sh` adds the server for you. For any other agent, the command is
+`farview --mcp`, over standard input and output:
+
+```json
+{ "mcpServers": { "farview": { "command": "farview", "args": ["--mcp"] } } }
+```
+
+Every action answers with a picture of the screen after it. A session stays open between actions and closes
+after three minutes without any.
+
+**Skills.** They teach an agent what the tools alone do not:
+
+| Skill           | For                                                                   |
+| --------------- | --------------------------------------------------------------------- |
+| `farview`       | Using one computer well: look, act, check, and when to stop and ask   |
+| `farview-fleet` | Splitting work between several computers, with one agent for each     |
+| `farview-setup` | Adding a computer, and finding out why one does not work              |
+
+Before you allow agents on a computer:
+
+- **An agent there can do what you can do there**, with everything that is open and signed in. What a web
+  page or a message on that screen says can also mislead it. Choose computers where a mistake is not
+  a disaster, or watch: open the same computer in a window while it works.
+- The agent never gets the address or the password over MCP. An agent that can run any command on your
+  computer can read `machines.json` itself, so this keeps the password out of its conversation, not out
+  of its reach.
+- You share one pointer and one keyboard with it.
+
 ## Limits
 
 - **After a restart, someone must log in at the Linux computer itself.** GNOME shares the session
@@ -167,8 +232,8 @@ also type the details in.
 ## Development
 
 ```bash
-python3 -m unittest discover tests
-black -l 100 bin/farview bin/farview-share tests mobile
+python3 -m unittest discover tests    # needs a C compiler
+black -l 100 bin/farview bin/farview-share farview tests mobile
 (cd mobile/android && ./gradlew :logic:test)
 swift test --package-path mobile/ios/Logic
 ```

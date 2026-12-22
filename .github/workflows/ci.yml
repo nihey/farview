@@ -36,5 +36,5 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
-      - run: pipx run black==24.8.0 --check -l 100 bin/farview bin/farview-share tests mobile
-      - run: shellcheck hosts/*.sh mobile/core/*.sh mobile/tools/*.sh
+      - run: pipx run black==24.8.0 --check -l 100 bin/farview bin/farview-share farview tests mobile
+      - run: shellcheck hosts/*.sh mobile/core/*.sh mobile/tools/*.sh skills/*.sh

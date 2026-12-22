@@ -5,14 +5,22 @@ A terminal command that opens one of your own computers in a window. `README.md`
 - `bin/farview`: the command. Python 3 standard library only, run by `/usr/bin/python3`, so it
   works from any shell; 3.9 on a Mac. It writes a Remmina profile and starts Remmina or, without
   Remmina, gives the options to FreeRDP's `sdl-freerdp`.
+- `farview/`: the Python package behind it. `machines.py` reads `machines.json`. The rest is for agents:
+  `session.py` calls the C library with `ctypes`, `screen.py` has what can be done with a screen,
+  `agents.py` the permission and the actions of the command line, and `mcp.py` the MCP server. An action
+  goes in `screen.py` and then in both `ACTIONS` and `TOOLS`.
+- `skills/`: what agents should know to use farview, as skills. `install.sh` links them for Claude Code
+  and Codex and adds the MCP server.
 - `bin/farview-share`: shares every monitor of a GNOME computer, for which GNOME's own sharing is
   not enough. Also standard library only. It listens on one port per monitor, starts FreeRDP's shadow
   server on a private socket when a visitor speaks RDP, and passes the bytes on.
 - `tests/`: `unittest`, running the real commands against a fake Remmina, FreeRDP and screen server.
 - `hosts/`: how to prepare the computers to control. `build-screen-server.sh` builds the shadow server
-  with FreeRDP's Mutter support, which distributions leave out.
+  with FreeRDP's Mutter support, which distributions leave out. `build-library.sh` builds the library of
+  `mobile/core` for the agents of this computer.
 - `mobile/core/`: the C library under both phone apps: an RDP session over FreeRDP
   behind the small API in `farview.h`. `build-deps.sh` builds FreeRDP and OpenSSL for each system.
+  `picture.c`, which makes pictures for agents, is left out of the apps.
 - `mobile/android/`: the Android app, Kotlin and Compose. `logic/` is plain Kotlin with tests and knows
   nothing of Android: gestures, zoom, typing, pairing, certificate trust. `app/` has the screens, the
   storage and `cpp/bridge.c`, which joins it to the library.
@@ -34,6 +42,11 @@ An earlier version was a web page with a gateway (`guacd`). It was removed on 20
   arguments.
 - Keep what Remmina saved in a profile. `WINDOW_DEFAULTS` apply only to a new one.
 - `python3 -m unittest discover tests` must pass before a commit. Format with `black -l 100`.
+  `test_agents.py` compiles `fake_farview.c`, a computer made up in C, in place of the real library.
+- An agent never gets an address, a user name or a password, in an answer or an error.
+- Agents may only use a computer after `--agents allow`, and that is for the user to run. Every connection
+  checks the certificate saved then.
+- Change a skill only after watching an agent fail without the change, on private desktops.
 - For `mobile/core`, also run its tests against the private desktop, never a real computer:
 
       mobile/core/build-deps.sh host
@@ -95,6 +108,17 @@ already has, by host and port, updates it.
 - On X11 the pointer is not in the picture either, and the shadow server hides the visitor's own, so
   `hosts/screen-server-pointer.patch` makes the visitor draw it. The phone apps always draw theirs: only
   a window on a computer shows this.
+- While the visitors' pictures are encoded, GNOME drops what it paints once every buffer is taken. If the
+  screen is still after that, visitors kept an old picture: half a typed word, a progress bar at 90%.
+  `hosts/screen-server-last-picture.patch` asks for the picture again. To force the loss, fill a terminal
+  quickly, `kill -STOP` the screen server meanwhile and `-CONT` it when the terminal is still; hide the cursor,
+  because its blinking repaints the screen. Then compare with a screenshot made on the computer itself.
+- Agents shrink big pictures before they look at them, and then click where they saw something in the
+  small one. `screen.py` therefore shrinks them itself and maps the places back.
+- `fv_close` drops the keys and clicks not sent yet; wait for `fv_idle` first.
+- A test desktop that ran at a load of 49 stopped answering after clients left while still connecting: GNOME's
+  service kept the port, busy, and ignored `kill`. Ten clients killed while connecting did not repeat it.
+  If a desktop on the same port then answers with a wrong login, look for the old one.
 - FreeRDP needs a home folder; on Android the app sets `HOME` before the library starts.
 - Defining `FARVIEW_LOG` turns on FreeRDP's messages. They can name the computer: never ship it.
 - iOS offers to save any password typed in a form, and would sync it. `EditScreen` empties the field

@@ -2,43 +2,41 @@
 """See and control one of your computers in a window.
 
 Reads the computers from machines.json and connects straight to them with Remmina or, where there
-is none, as on a Mac, with FreeRDP.
+is none, as on a Mac, with FreeRDP. For agents, it acts on the computer without a window.
 """
 
 from __future__ import annotations
 
 import argparse
 import configparser
-import hashlib
 import json
 import os
-import re
 import shutil
 import socket
-import ssl
 import subprocess
 import sys
-import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-PROJECT = Path(__file__).resolve().parent.parent
-MACHINES = Path(os.environ.get("FARVIEW_MACHINES", PROJECT / "machines.json"))
-PROFILES = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share") / "farview"
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-DEFAULT_PORTS = {"rdp": 3389, "vnc": 5900}
-REQUIRED_FIELDS = ("id", "name", "protocol", "host", "username", "password")
-REACH_TIMEOUT_SECONDS = 3
-MOST_MONITORS = 4  # as many as farview-share offers
+from farview import agents  # noqa: E402
+from farview.machines import (  # noqa: E402
+    DATA,
+    MACHINES,
+    FarviewError,
+    certificate_of,
+    find_machine,
+    is_reachable,
+    load_machines,
+    monitor_of,
+    not_answering,
+    port_of,
+)
+
 SECTION = "remmina"
 FREERDP_PROGRAMS = ("sdl-freerdp", "sdl-freerdp3")
 FREERDP_START_SECONDS = 1
-
-# The first message of RDP, asking for TLS with a login before the desktop (NLA).
-RDP_HELLO = bytes.fromhex("030000130ee000000000000100080003000000")
-RDP_AGREED = 2
-RDP_TRIES = 4
-RDP_RETRY_SECONDS = 0.5
 
 # Only for a new profile: Remmina saves the user's own choices over them.
 WINDOW_DEFAULTS = {
@@ -47,69 +45,6 @@ WINDOW_DEFAULTS = {
     "window_width": "1600",
     "window_height": "950",
 }
-
-
-class FarviewError(Exception):
-    """A problem to show without a stack trace."""
-
-
-def load_machines() -> list[dict]:
-    try:
-        machines = json.loads(MACHINES.read_text())
-    except FileNotFoundError:
-        raise FarviewError(
-            f"{MACHINES} does not exist. Copy machines.example.json to it and fill it in."
-        ) from None
-    except json.JSONDecodeError:
-        # The original message is dropped because the file holds passwords.
-        raise FarviewError(f"{MACHINES} is not valid JSON.") from None
-
-    if not isinstance(machines, list) or not all(isinstance(each, dict) for each in machines):
-        raise FarviewError(f"{MACHINES} must hold a list of computers, like machines.example.json.")
-    for number, machine in enumerate(machines, start=1):
-        label = f"{machine.get('id', f'computer {number}')} in {MACHINES}"
-        for field in REQUIRED_FIELDS:
-            if not machine.get(field):
-                raise FarviewError(f'{label} has no "{field}".')
-        # It becomes a file name.
-        if not re.fullmatch(r"[a-z0-9-]+", str(machine["id"])):
-            raise FarviewError(f'{label}: "id" may only have lowercase letters, digits and dashes.')
-        if machine["protocol"] not in DEFAULT_PORTS:
-            raise FarviewError(f'{label}: "protocol" must be "rdp" or "vnc".')
-        if machine.get("monitors", 1) not in range(1, MOST_MONITORS + 1):
-            raise FarviewError(f'{label}: "monitors" must be a number from 1 to {MOST_MONITORS}.')
-    return machines
-
-
-def port_of(machine: dict) -> int:
-    return machine.get("port") or DEFAULT_PORTS[machine["protocol"]]
-
-
-def monitor_of(machine: dict, number: int) -> dict:
-    """The computer, as if that monitor was its only one. farview-share gives each its own port."""
-    count = machine.get("monitors", 1)
-    if not 1 <= number <= count:
-        raise FarviewError(
-            f"{machine['name']} has {count} monitor{'s' if count > 1 else ''}, "
-            f'according to "monitors" in {MACHINES}.'
-        )
-    if number == 1:
-        return machine
-    return {
-        **machine,
-        "id": f"{machine['id']}-monitor-{number}",
-        "name": f"{machine['name']}, monitor {number}",
-        "port": port_of(machine) + number - 1,
-    }
-
-
-def is_reachable(machine: dict) -> bool:
-    try:
-        address = (machine["host"], port_of(machine))
-        with socket.create_connection(address, REACH_TIMEOUT_SECONDS):
-            return True
-    except OSError:
-        return False
 
 
 def list_machines(machines: list[dict]) -> None:
@@ -124,8 +59,8 @@ def list_machines(machines: list[dict]) -> None:
 
 def write_profile(machine: dict) -> Path:
     """Creates or updates the Remmina profile, keeping what Remmina saved in it."""
-    PROFILES.mkdir(mode=0o700, parents=True, exist_ok=True)
-    path = PROFILES / f"{machine['id']}.remmina"
+    DATA.mkdir(mode=0o700, parents=True, exist_ok=True)
+    path = DATA / f"{machine['id']}.remmina"
 
     profile = configparser.ConfigParser(interpolation=None)
     profile.optionxform = str
@@ -153,13 +88,6 @@ def write_profile(machine: dict) -> Path:
     with os.fdopen(descriptor, "w") as file:
         profile.write(file, space_around_delimiters=False)
     return path
-
-
-def not_answering(machine: dict) -> FarviewError:
-    return FarviewError(
-        f"{machine['name']} is not answering. "
-        "Check that it is on, awake and connected to the network."
-    )
 
 
 def open_window(machine: dict, fullscreen: bool) -> None:
@@ -239,32 +167,6 @@ def start(command: list, stdin: int = subprocess.DEVNULL) -> subprocess.Popen:
     )
 
 
-def certificate_of(machine: dict) -> str:
-    """The SHA-256 fingerprint of the certificate the computer shows, as "ab:cd:..."."""
-    context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
-    context.check_hostname = False
-    context.verify_mode = ssl.CERT_NONE  # it signs its own; the phone compares the fingerprint
-    # GNOME turns away whoever comes right after another connection, so this tries again.
-    for _ in range(RDP_TRIES):
-        try:
-            address = (machine["host"], port_of(machine))
-            connection = socket.create_connection(address, REACH_TIMEOUT_SECONDS)
-        except OSError:
-            raise not_answering(machine) from None
-        with connection:
-            try:
-                connection.sendall(RDP_HELLO)
-                answer = connection.recv(len(RDP_HELLO))
-                if len(answer) == len(RDP_HELLO) and answer[11] == RDP_AGREED:
-                    with context.wrap_socket(connection) as secure:
-                        certificate = secure.getpeercert(binary_form=True)
-                    return hashlib.sha256(certificate).digest().hex(":")
-            except OSError:
-                pass
-        time.sleep(RDP_RETRY_SECONDS)
-    raise FarviewError(f"{machine['name']} did not show its certificate. Is RDP set up on it?")
-
-
 def addresses_of(host: str) -> list[str]:
     """The phone may not know a name that this computer knows, so the number goes along."""
     number = socket.gethostbyname(host)
@@ -314,7 +216,12 @@ def show_pairing_code(machine: dict) -> None:
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(prog="farview", description=__doc__.split("\n")[0])
+    parser = argparse.ArgumentParser(
+        prog="farview",
+        description=__doc__.split("\n")[0],
+        epilog=agents.HELP,
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
     parser.add_argument("computer", nargs="?", help="which one to open; lists them if left out")
     parser.add_argument("-f", "--fullscreen", action="store_true", help="open in full screen")
     parser.add_argument(
@@ -323,20 +230,37 @@ def main() -> None:
     parser.add_argument(
         "-p", "--pair", action="store_true", help="show the code that adds it to the phone app"
     )
-    arguments = parser.parse_args()
+    parser.add_argument(
+        "--agents", choices=("allow", "deny"), help="whether agents may see and control it"
+    )
+    parser.add_argument("--mcp", action="store_true", help="serve agents that speak MCP")
+    # Apart from the options, so that a text to type may look like one.
+    options, words = agents.split(sys.argv[1:])
+    arguments = parser.parse_args(options)
 
-    machines = load_machines()
+    if arguments.mcp:
+        from farview import mcp
+
+        mcp.serve(sys.stdin, sys.stdout)
+        return
     if not arguments.computer:
         if arguments.pair:
             raise FarviewError("Say which computer to pair, such as: farview --pair laptop")
-        list_machines(machines)
+        if arguments.agents:
+            raise FarviewError(
+                f"Say which computer, such as: farview laptop --agents {arguments.agents}"
+            )
+        list_machines(load_machines())
         return
-    machine = next((each for each in machines if each["id"] == arguments.computer), None)
-    if not machine:
-        known = ", ".join(each["id"] for each in machines)
-        raise FarviewError(f"There is no computer called {arguments.computer}. Known: {known}")
+    machine = find_machine(arguments.computer)
     if arguments.pair:
         show_pairing_code(machine)
+    elif arguments.agents == "allow":
+        agents.allow(machine)
+    elif arguments.agents == "deny":
+        agents.deny(machine)
+    elif words:
+        agents.run(machine, arguments.monitor, words)
     else:
         open_window(monitor_of(machine, arguments.monitor), arguments.fullscreen)
 

@@ -690,3 +690,10 @@ void fv_copy(fv_session *session, const char *text) {
   event e = {EVENT_CLIPBOARD, 0, 0, 0};
   push(session, &e, 1);
 }
+
+bool fv_idle(fv_session *session) {
+  EnterCriticalSection(&session->lock);
+  bool idle = session->count == 0; /* only once the last one is out, not while it is sent */
+  LeaveCriticalSection(&session->lock);
+  return idle;
+}

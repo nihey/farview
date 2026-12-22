@@ -67,6 +67,8 @@ void fv_key(fv_session *session, int scancode, bool down);
 int fv_type(fv_session *session, const char *text);
 /* Offers UTF-8 text to the computer's clipboard. */
 void fv_copy(fv_session *session, const char *text);
+/* Whether all of the above was sent. fv_close drops what was not. */
+bool fv_idle(fv_session *session);
 
 /* The known keyboard layouts, from 0; NULL after the last. */
 const char *fv_keyboard(int index);
