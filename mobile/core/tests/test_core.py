@@ -209,6 +209,19 @@ class RefusedTest(unittest.TestCase):
             self.assertEqual(session.end, CLOSED)
 
 
+class BusyTest(unittest.TestCase):
+    def test_connects_right_after_another_connection(self) -> None:
+        """GNOME refuses that for a moment, and apps look whether a computer answers first."""
+        for _ in range(2):
+            socket.create_connection(("127.0.0.1", PORT), 3).close()
+            session = Session()
+            connected = session.wait(lambda: session.size[0] or session.end is not None)
+            end = session.end
+            session.close()
+            self.assertTrue(connected)
+            self.assertIsNone(end)
+
+
 class DesktopTest(unittest.TestCase):
     session: Session
 
@@ -304,6 +317,19 @@ class DesktopTest(unittest.TestCase):
         self.assertTrue(eventually(lambda: desktop()["clipboard"] == text), desktop()["clipboard"])
         self.session.shortcut(KEY_V)
         self.assertTrue(eventually(lambda: desktop()["text"] == text), desktop()["text"])
+
+    def test_keeps_the_old_clipboard_of_the_computer_to_itself(self) -> None:
+        """Connecting must not replace what the person copied on the phone."""
+        self.clear()
+        self.session.library.fv_type(self.session.handle, b"old")
+        self.assertTrue(eventually(lambda: desktop()["text"] == "old"), desktop()["text"])
+        self.session.shortcut(KEY_A)
+        self.session.shortcut(KEY_C)
+        self.assertTrue(self.session.wait(lambda: "old" in self.session.copied))
+        self.session.close()
+        type(self).session = Session()
+        self.assertTrue(self.session.wait(lambda: self.session.size[0]))
+        self.assertFalse(self.session.wait(lambda: self.session.copied, 3), self.session.copied)
 
     def test_receives_what_the_computer_copied(self) -> None:
         text = "from the computer: é"

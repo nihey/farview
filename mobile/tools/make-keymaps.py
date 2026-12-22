@@ -53,6 +53,7 @@ DEAD = {
 SHIFT, ALTGR = 1, 2
 MODIFIERS = [0, SHIFT, ALTGR, SHIFT | ALTGR]  # by level
 SPACE = 0x39
+RIGHT_ALT, LEVEL3_SHIFT = 100, 0xFE03
 
 # The keys that type characters: Linux key code to PC scan code. They are the same but for one.
 KEYS = {
@@ -87,23 +88,27 @@ def strokes(layout: str, variant: str) -> dict:
     if not keymap:
         raise SystemExit(f"unknown layout {layout} {variant}")
 
+    def symbol(code: int, level: int) -> int:
+        symbols = POINTER(c_uint32)()
+        count = xkb.xkb_keymap_key_get_syms_by_level(keymap, code + 8, 0, level, symbols)
+        return symbols[0] if count == 1 else 0
+
+    # Without an AltGr key, as in "us", nobody can reach the characters behind it.
+    has_altgr = symbol(RIGHT_ALT, 0) == LEVEL3_SHIFT
     direct: dict = {}
     dead: dict = {}
-    for level, modifiers in enumerate(MODIFIERS):
+    for level, modifiers in enumerate(MODIFIERS if has_altgr else MODIFIERS[:2]):
         for code, scancode in KEYS.items():
-            symbols = POINTER(c_uint32)()
-            count = xkb.xkb_keymap_key_get_syms_by_level(keymap, code + 8, 0, level, symbols)
-            if count != 1:
-                continue
-            if symbols[0] in DEAD:
-                dead.setdefault(symbols[0], (scancode, modifiers))
-            character = xkb.xkb_keysym_to_utf32(symbols[0])
+            found = symbol(code, level)
+            if found in DEAD:
+                dead.setdefault(found, (scancode, modifiers))
+            character = xkb.xkb_keysym_to_utf32(found)
             if character >= 0x20 and character != 0x7F:
                 direct.setdefault(chr(character), (scancode, modifiers))
 
     result = {character: (None, key) for character, key in direct.items()}
-    for symbol, dead_key in dead.items():
-        accent, alone = DEAD[symbol]
+    for accent_symbol, dead_key in dead.items():
+        accent, alone = DEAD[accent_symbol]
         for base, key in direct.items():
             composed = unicodedata.normalize("NFC", base + accent)
             if len(composed) == 1 and composed != base:

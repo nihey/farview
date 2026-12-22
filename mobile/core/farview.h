@@ -42,7 +42,7 @@ typedef struct {
   void (*resized)(void *user, int width, int height);
   /* Part of the picture changed. */
   void (*painted)(void *user, int x, int y, int width, int height);
-  /* Text was copied on the computer. */
+  /* Text was copied on the computer, since the first key or click of this session. */
   void (*clipboard)(void *user, const char *text);
   /* The last callback. fv_close is still needed. */
   void (*ended)(void *user, fv_end reason);

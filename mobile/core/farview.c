@@ -26,6 +26,10 @@
 #include <winpr/wlog.h>
 
 #define CONNECT_TIMEOUT_MS 8000
+/* GNOME turns away whoever comes right after another connection, even one that only looked whether
+ * it answers. */
+#define CONNECT_TRIES 4
+#define NEXT_TRY_MS 500
 #define ENTER_SCANCODE 0x1C
 #define TAB_SCANCODE 0x0F
 #define SHIFT_SCANCODE 0x2A
@@ -62,10 +66,12 @@ struct fv_session {
   HANDLE thread;
   HANDLE stop;
   HANDLE wake;
+  bool certificate_seen;
   bool certificate_refused;
   const fv_keymap *keymap;
   UINT64 typed_at; /* when the last key press went, in ms */
   bool typed_accent;
+  bool used; /* a key or button was pressed */
 
   CRITICAL_SECTION lock; /* guards everything below */
   event *events;
@@ -148,6 +154,13 @@ static UINT on_computer_copied(CliprdrClientContext *channel, const CLIPRDR_FORM
   response.common.msgType = CB_FORMAT_LIST_RESPONSE;
   response.common.msgFlags = CB_RESPONSE_OK;
   UINT error = channel->ClientFormatListResponse(channel, &response);
+
+  /* On connecting, this is something copied long before. It must not replace what is copied here. */
+  fv_session *session = channel->custom;
+  EnterCriticalSection(&session->lock);
+  bool used = session->used;
+  LeaveCriticalSection(&session->lock);
+  if (!used) return error;
 
   for (UINT32 i = 0; error == CHANNEL_RC_OK && i < list->numFormats; i++) {
     if (list->formats[i].formatId != CF_UNICODETEXT) continue;
@@ -271,6 +284,9 @@ void fv_read(fv_session *session, void *to, int stride, int x, int y, int width,
 
 static BOOL pre_connect(freerdp *instance) {
   wPubSub *events = instance->context->pubSub;
+  /* They stay from an earlier try. */
+  (void)PubSub_UnsubscribeChannelConnected(events, on_channel_connected);
+  (void)PubSub_UnsubscribeChannelDisconnected(events, on_channel_disconnected);
   return PubSub_SubscribeChannelConnected(events, on_channel_connected) >= 0 &&
          PubSub_SubscribeChannelDisconnected(events, on_channel_disconnected) >= 0;
 }
@@ -295,6 +311,7 @@ static int verify_certificate(freerdp *instance, const BYTE *pem, size_t length,
   (void)port;
   (void)flags;
   fv_session *session = session_of(instance->context);
+  session->certificate_seen = true;
   rdpCertificate *certificate = freerdp_certificate_new_from_pem((const char *)pem);
   char *fingerprint = certificate ? freerdp_certificate_get_fingerprint(certificate) : NULL;
   bool accepted = fingerprint && session->call.certificate(session->user, fingerprint);
@@ -452,10 +469,27 @@ static void relay(fv_session *session) {
   }
 }
 
+static bool turned_away(const fv_session *session) {
+  if (session->certificate_seen) return false;
+  UINT32 error = freerdp_get_last_error(session->rdp);
+  return error == FREERDP_ERROR_TLS_CONNECT_FAILED ||
+         error == FREERDP_ERROR_CONNECT_TRANSPORT_FAILED;
+}
+
+static bool connect_to(fv_session *session) {
+  freerdp *instance = session->rdp->instance;
+  for (int tries = 1; !freerdp_connect(instance); tries++) {
+    if (tries == CONNECT_TRIES || !turned_away(session)) return false;
+    if (WaitForSingleObject(session->stop, NEXT_TRY_MS) == WAIT_OBJECT_0) return false;
+    freerdp_disconnect(instance);
+  }
+  return true;
+}
+
 static DWORD WINAPI run(LPVOID argument) {
   fv_session *session = argument;
   freerdp *instance = session->rdp->instance;
-  bool connected = freerdp_connect(instance);
+  bool connected = connect_to(session);
   if (connected) relay(session);
   fv_end reason = reason_for(session, connected);
   /* The computer ends a session without an error, for example when its screen is locked. */
@@ -535,6 +569,8 @@ static void push(fv_session *session, const event *events, size_t count) {
     session->events = grown;
     session->capacity = capacity;
   }
+  for (size_t i = 0; i < count; i++)
+    if (events[i].kind == EVENT_KEY || (events[i].flags & PTR_FLAGS_DOWN)) session->used = true;
   memcpy(session->events + session->count, events, count * sizeof *events);
   session->count += count;
   LeaveCriticalSection(&session->lock);

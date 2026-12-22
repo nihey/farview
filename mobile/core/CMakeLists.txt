@@ -25,5 +25,8 @@ target_link_libraries(farview PRIVATE
   "${FARVIEW_DEPS}/lib/libssl.a"
   "${FARVIEW_DEPS}/lib/libcrypto.a"
   Threads::Threads ${CMAKE_DL_LIBS} m)
+if(ANDROID)
+  target_link_libraries(farview PRIVATE log)
+endif()
 # Keep FreeRDP and OpenSSL private to the library.
 target_link_options(farview PRIVATE "LINKER:--exclude-libs,ALL" "LINKER:--no-undefined")
