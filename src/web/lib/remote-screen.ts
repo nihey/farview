@@ -30,11 +30,16 @@ export class RemoteScreen {
     KEY_GAP_MS,
   );
   private readonly cleanups: (() => void)[] = [];
-  private touch?: Guacamole.Mouse.Touchpad | Guacamole.Mouse.Touchscreen;
+  private readonly touchHandlers: Record<
+    TouchMode,
+    Guacamole.Mouse.Touchpad | Guacamole.Mouse.Touchscreen
+  >;
+  private touch: Guacamole.Mouse.Touchpad | Guacamole.Mouse.Touchscreen;
   private zoom = 1;
   private offset = { x: 0, y: 0 };
   private pointer = { x: 0, y: 0 };
   private clipboard = '';
+  private shown = false;
   private ended = false;
 
   constructor(
@@ -54,6 +59,12 @@ export class RemoteScreen {
     tunnel.onstatechange = (state) => {
       if (state === Guacamole.Tunnel.State.CLOSED) this.end(Guacamole.Status.Code.SUCCESS);
     };
+    this.touchHandlers = {
+      trackpad: new Guacamole.Mouse.Touchpad(this.trackpadSurface()),
+      direct: new Guacamole.Mouse.Touchscreen(this.element),
+    };
+    this.touch = this.touchHandlers.trackpad;
+
     this.waitForPicture();
     this.keepFitted();
     this.shareClipboard();
@@ -65,8 +76,7 @@ export class RemoteScreen {
 
   disconnect(): void {
     this.ended = true;
-    for (const cleanup of this.cleanups.splice(0)) cleanup();
-    this.keys.flush();
+    this.release();
     this.client.disconnect();
     this.element.remove();
   }
@@ -78,11 +88,10 @@ export class RemoteScreen {
   }
 
   setTouchMode(mode: TouchMode): void {
-    this.touch?.offEach(MOUSE_EVENTS, this.onTouch);
-    this.touch =
-      mode === 'trackpad'
-        ? new Guacamole.Mouse.Touchpad(this.element)
-        : new Guacamole.Mouse.Touchscreen(this.element);
+    this.touch.offEach(MOUSE_EVENTS, this.onTouch);
+    this.touch = this.touchHandlers[mode];
+    // Each handler remembers its own position; continue from where the pointer is.
+    this.moveTouchPointer(this.pointer);
     this.touch.onEach(MOUSE_EVENTS, this.onTouch);
   }
 
@@ -93,18 +102,30 @@ export class RemoteScreen {
   }
 
   /** Copies this device's clipboard to the machine, if the browser allows reading it. */
-  async pushClipboard(): Promise<void> {
+  async pushClipboard({ onlyIfChanged = false } = {}): Promise<void> {
     const text = await navigator.clipboard.readText();
-    if (!text || text === this.clipboard) return;
+    // Before the first picture the machine would not receive it.
+    if (!text || !this.shown || (onlyIfChanged && text === this.clipboard)) return;
     this.clipboard = text;
     const writer = new Guacamole.StringWriter(this.client.createClipboardStream(TEXT));
     writer.sendText(text);
     writer.sendEnd();
   }
 
+  private release(): void {
+    for (const cleanup of this.cleanups.splice(0)) cleanup();
+    this.keys.flush();
+  }
+
+  private moveTouchPointer({ x, y }: { x: number; y: number }): void {
+    Object.assign(this.touch.currentState, { x, y });
+  }
+
   private end(code: number): void {
     if (this.ended) return;
     this.ended = true;
+    // Give the keyboard back to the page, for the button that connects again.
+    this.release();
     this.events.onEnded(code);
   }
 
@@ -118,6 +139,7 @@ export class RemoteScreen {
       this.layout();
       if (!width || this.ended) return;
       clearTimeout(timer);
+      this.shown = true;
       this.events.onShown();
     };
   }
@@ -135,6 +157,7 @@ export class RemoteScreen {
     if (scale !== this.display.getScale()) {
       const change = scale / this.display.getScale();
       this.pointer = { x: this.pointer.x * change, y: this.pointer.y * change };
+      this.moveTouchPointer(this.pointer);
       this.display.scale(scale);
     }
     this.offset = {
@@ -153,6 +176,24 @@ export class RemoteScreen {
     };
     this.element.style.left = `${this.offset.x}px`;
     this.element.style.top = `${this.offset.y}px`;
+  }
+
+  /**
+   * Touches anywhere on the stage, measured against the picture. On an upright phone the
+   * picture is a thin strip, too small to be the trackpad itself.
+   */
+  private trackpadSurface(): HTMLElement {
+    const { stage, element } = this;
+    const surface: Pick<HTMLElement, 'addEventListener' | 'offsetWidth' | 'offsetHeight'> = {
+      addEventListener: stage.addEventListener.bind(stage),
+      get offsetWidth() {
+        return element.offsetWidth;
+      },
+      get offsetHeight() {
+        return element.offsetHeight;
+      },
+    };
+    return surface as HTMLElement;
   }
 
   private listenToMouse(): void {
@@ -193,7 +234,7 @@ export class RemoteScreen {
     };
 
     // Firefox and Safari only allow this from a click, which the toolbar button covers.
-    const onFocus = () => void this.pushClipboard().catch(() => {});
+    const onFocus = () => void this.pushClipboard({ onlyIfChanged: true }).catch(() => {});
     window.addEventListener('focus', onFocus);
     this.cleanups.push(() => window.removeEventListener('focus', onFocus));
   }

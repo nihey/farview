@@ -28,6 +28,8 @@ openssl rand -base64 24 > rdp-password
 ./setup-gnome.sh farview < rdp-password
 ```
 
+Copy the password into `machines.json` in step 2, then delete the `rdp-password` file.
+
 **macOS.** Follow [hosts/macos.md](hosts/macos.md). Update macOS before turning on Screen Sharing.
 
 ### 2. Configure the gateway
@@ -38,15 +40,15 @@ cp machines.example.json machines.json        # list your computers
 chmod 600 .env machines.json
 ```
 
-| Field in `machines.json` | Meaning                                                                |
-| ------------------------ | ---------------------------------------------------------------------- |
-| `id`                     | Short name for the address bar: lowercase letters, digits and dashes   |
-| `name`                   | What the page shows                                                    |
-| `protocol`               | `rdp` for GNOME, `vnc` for macOS                                       |
-| `host`, `port`           | Tailscale address; the port defaults to 3389 or 5900                   |
-| `username`, `password`   | The RDP login chosen above, or the macOS user                          |
-| `keyboardLayout`         | RDP only: the layout set on the computer, such as `pt-br-qwerty`       |
-| `certFingerprint`        | RDP only, optional: refuse any other certificate (see `grdctl status`) |
+| Field in `machines.json` | Meaning                                                                                                   |
+| ------------------------ | --------------------------------------------------------------------------------------------------------- |
+| `id`                     | Short name for the address bar: lowercase letters, digits and dashes                                      |
+| `name`                   | What the page shows                                                                                       |
+| `protocol`               | `rdp` for GNOME, `vnc` for macOS                                                                          |
+| `host`, `port`           | Tailscale address; the port defaults to 3389 or 5900                                                      |
+| `username`, `password`   | The RDP login chosen above, or the macOS user                                                             |
+| `keyboardLayout`         | RDP only: the layout set on the computer, such as `pt-br-qwerty`                                          |
+| `certFingerprint`        | RDP only, optional: `sha256:` plus the fingerprint from `grdctl status`; any other certificate is refused |
 
 A wrong `keyboardLayout` loses accents and moves symbols around. The accepted values are listed in
 `src/server/machines.ts`.
@@ -61,8 +63,11 @@ docker compose up -d --build
 tailscale serve --bg 8470
 ```
 
-`tailscale serve status` shows the address to open. After changing `machines.json`, run
-`docker compose restart web`.
+The first time, `tailscale serve` prints a link: the owner of the tailnet must open it once to allow
+Serve. `tailscale serve status` then shows the address to open.
+
+After changing `machines.json`, run `docker compose restart web`. After changing `.env`, run
+`docker compose up -d`. If the page does not open, `docker compose logs web` says why.
 
 ## Limits
 
@@ -77,6 +82,9 @@ tailscale serve --bg 8470
 - farview listens on loopback only. `tailscale serve` adds HTTPS and limits it to your tailnet.
   Do not use `tailscale funnel` with it: that publishes it to the internet.
 - A password is needed on top of that. Five wrong attempts lock the login for a minute.
+- Signing out, or 12 hours after signing in, open screens close within 15 seconds.
+- **Copied text is shared automatically.** Returning to the farview window sends this device's
+  clipboard to the open computer, and text copied there comes back.
 - `machines.json` holds passwords in plain text. It is ignored by Git and never sent to the
   browser, which only ever names a machine by its `id`.
 - The computers' own RDP and VNC ports are open to their local network too, protected by their

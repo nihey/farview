@@ -140,32 +140,38 @@ export const Viewer = ({ machine, onFailed }: ViewerProps) => {
             ))}
           </DropdownMenuContent>
         </DropdownMenu>
-        <Tool label="Full screen" onClick={() => void toggleFullscreen()}>
-          <Maximize />
-        </Tool>
+        {/* iPhones do not have it. */}
+        {document.fullscreenEnabled && (
+          <Tool label="Full screen" onClick={() => void toggleFullscreen()}>
+            <Maximize />
+          </Tool>
+        )}
       </div>
 
-      <div
-        ref={stage}
-        tabIndex={0}
-        aria-label={`Screen of ${machine.name}`}
-        onMouseUp={focusStage}
-        className="relative min-h-0 flex-1 touch-none overflow-hidden outline-none select-none"
-      >
-        <textarea
-          ref={typing}
-          aria-label="Type on the remote computer"
-          autoCapitalize="off"
-          autoCorrect="off"
-          autoComplete="off"
-          spellCheck={false}
-          tabIndex={-1}
-          onInput={({ currentTarget, nativeEvent }) => {
-            if (!(nativeEvent as InputEvent).isComposing) currentTarget.value = '';
-          }}
-          onCompositionEnd={({ currentTarget }) => (currentTarget.value = '')}
-          className="absolute bottom-0 left-0 size-px resize-none opacity-0"
-        />
+      <div className="relative min-h-0 flex-1">
+        <div
+          ref={stage}
+          tabIndex={0}
+          aria-label={`Screen of ${machine.name}`}
+          onMouseUp={focusStage}
+          className="absolute inset-0 touch-none overflow-hidden outline-none select-none"
+        >
+          <textarea
+            ref={typing}
+            aria-label="Type on the remote computer"
+            autoCapitalize="off"
+            autoCorrect="off"
+            autoComplete="off"
+            spellCheck={false}
+            tabIndex={-1}
+            onInput={({ currentTarget, nativeEvent }) => {
+              if (!(nativeEvent as InputEvent).isComposing) currentTarget.value = '';
+            }}
+            onCompositionEnd={({ currentTarget }) => (currentTarget.value = '')}
+            className="absolute bottom-0 left-0 size-px resize-none opacity-0"
+          />
+        </div>
+        {/* Outside the stage, which takes over every touch. */}
         {status.is !== 'connected' && (
           <div
             role="status"

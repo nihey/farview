@@ -1,12 +1,14 @@
 import { describe, expect, it } from 'vitest';
-import { describeFailure, LOST_SERVER, tunnelFailure } from './failure';
+import { describeFailure, LOST_SERVER, MACHINE_UNREACHABLE, tunnelFailure } from './failure';
 
 describe('describeFailure', () => {
   it('says what happened and what to do for each known cause', () => {
-    expect(describeFailure(519, 'Mac')).toBe(
+    expect(describeFailure(MACHINE_UNREACHABLE, 'Mac')).toBe(
       'Mac is not answering. Check that it is on, awake and connected to the network.',
     );
-    expect(describeFailure(769, 'Mac')).toMatch(/refused the saved user name or password/);
+    // guacd reports a wrong VNC password as 519, "not found".
+    expect(describeFailure(519, 'Mac')).toMatch(/user name and password/);
+    expect(describeFailure(769, 'Mac')).toMatch(/user name and password/);
     expect(describeFailure(520, 'Mac')).toMatch(/log in at Mac/i);
   });
 
@@ -27,7 +29,7 @@ describe('describeFailure', () => {
 
 describe('tunnelFailure', () => {
   it('keeps a code the farview server gave as the reason', () => {
-    expect(tunnelFailure({ code: 519, message: '519' })).toBe(519);
+    expect(tunnelFailure({ code: 9001, message: '9001' })).toBe(MACHINE_UNREACHABLE);
   });
 
   it('recognises a connection that broke without a reason, or went silent', () => {

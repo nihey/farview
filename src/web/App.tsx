@@ -1,28 +1,47 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 import { LoginForm } from '@/components/LoginForm';
 import { MachineList } from '@/components/MachineList';
 import { Viewer } from '@/components/Viewer';
-import { listMachines, logout, SignedOutError, type Machine } from '@/lib/api';
+import { listMachines, listOnlineIds, logout, SignedOutError, type Machine } from '@/lib/api';
 
-const REFRESH_MS = 10_000;
+/** Each check leaves a line in the log of a GNOME computer, so do not hurry. */
+const REFRESH_MS = 30_000;
 
 const openMachineId = () => window.location.hash.slice(1);
 
 export const App = () => {
   const [signedOut, setSignedOut] = useState(false);
   const [machines, setMachines] = useState<Machine[] | null>(null);
+  const [onlineIds, setOnlineIds] = useState<string[] | null>(null);
   const [unreachable, setUnreachable] = useState(false);
   const [openId, setOpenId] = useState(openMachineId);
 
+  /** Answers to requests made before signing out must not bring the list back. */
+  const visit = useRef(0);
+
   const refresh = useCallback(async () => {
+    const current = visit.current;
+    const ifCurrent = (update: () => void) => {
+      if (visit.current === current) update();
+    };
     try {
-      setMachines(await listMachines());
-      setSignedOut(false);
-      setUnreachable(false);
+      const list = await listMachines();
+      ifCurrent(() => {
+        setMachines(list);
+        setSignedOut(false);
+        setUnreachable(false);
+      });
+      // Not awaited: a computer that is off would hold up everything else.
+      listOnlineIds().then(
+        (ids) => ifCurrent(() => setOnlineIds(ids)),
+        () => {},
+      );
     } catch (error) {
-      if (error instanceof SignedOutError) setSignedOut(true);
-      else setUnreachable(true);
+      ifCurrent(() => {
+        if (error instanceof SignedOutError) setSignedOut(true);
+        else setUnreachable(true);
+      });
     }
   }, []);
 
@@ -40,8 +59,9 @@ export const App = () => {
   const open = signedOut ? undefined : machines?.find((machine) => machine.id === openId);
 
   useEffect(() => {
+    if (signedOut) return;
     void refresh();
-    if (signedOut || open) return;
+    if (open) return;
     const timer = setInterval(() => {
       if (!document.hidden) void refresh();
     }, REFRESH_MS);
@@ -53,10 +73,17 @@ export const App = () => {
   return (
     <MachineList
       machines={machines}
+      onlineIds={onlineIds}
       unreachable={unreachable}
       onSignOut={async () => {
-        await logout();
-        setSignedOut(true);
+        visit.current += 1;
+        try {
+          await logout();
+          setSignedOut(true);
+          setOnlineIds(null);
+        } catch {
+          setUnreachable(true);
+        }
       }}
     />
   );
