@@ -23,9 +23,15 @@ done
 "$project/mobile/core/build-deps.sh" host
 source="$(find "$project/mobile/.build/sources" -maxdepth 1 -name 'freerdp-*' | sort -V | tail -1)"
 
-# Only the screen, its sound and the clipboard: no microphone, files, printers or other devices.
+# On X11, visitors would have no mouse pointer. Not again if an earlier run did it.
+fix="$project/hosts/screen-server-pointer.patch"
+patch --reverse --dry-run --force --silent -d "$source" -p1 < "$fix" > /dev/null ||
+  patch --forward --silent -d "$source" -p1 < "$fix"
+
+# Only the screen, its sound and the clipboard: no files, printers or other devices. The server needs
+# the channel of the microphone (AUDIN) to accept anyone, but does nothing with it.
 channels=()
-for channel in AINPUT AUDIN DRIVE ECHO GEOMETRY GFXREDIR LOCATION PARALLEL PRINTER RAIL RDP2TCP \
+for channel in AINPUT DRIVE ECHO GEOMETRY GFXREDIR LOCATION PARALLEL PRINTER RAIL RDP2TCP \
   RDPDR RDPEAR RDPECAM RDPEI RDPEMSC RDPEWA SERIAL SMARTCARD SSHAGENT TELEMETRY TSMF URBDRC VIDEO; do
   channels+=("-DCHANNEL_$channel=OFF")
 done

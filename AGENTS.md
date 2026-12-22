@@ -92,6 +92,9 @@ already has, by host and port, updates it.
 - On X11, GNOME records black where a full-screen window is on top of all others, because it shows that
   window straight on the screen. `farview-share` keeps a pixel above it while someone watches. When you
   test sharing, look at the picture, not only at its size.
+- On X11 the pointer is not in the picture either, and the shadow server hides the visitor's own, so
+  `hosts/screen-server-pointer.patch` makes the visitor draw it. The phone apps always draw theirs: only
+  a window on a computer shows this.
 - FreeRDP needs a home folder; on Android the app sets `HOME` before the library starts.
 - Defining `FARVIEW_LOG` turns on FreeRDP's messages. They can name the computer: never ship it.
 - iOS offers to save any password typed in a form, and would sync it. `EditScreen` empties the field
