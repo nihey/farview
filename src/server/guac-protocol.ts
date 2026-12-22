@@ -23,6 +23,13 @@ export class InstructionParser {
     return instructions;
   }
 
+  /** Hands over the input not parsed yet, for when the caller stops parsing. */
+  takeRemainder(): string {
+    const remainder = this.buffer;
+    this.buffer = '';
+    return remainder;
+  }
+
   /** Reads one whole instruction from the buffer, or returns null if more input is needed. */
   private read(): string[] | null {
     const elements: string[] = [];
