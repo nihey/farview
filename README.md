@@ -117,9 +117,9 @@ also type the details in.
   sends no password until you accept. Compare it with `grdctl status` on that computer. It asks again
   only if the certificate changes.
 - Copied text is shared automatically with the open computer, in both directions.
-- The phone app keeps passwords encrypted with a key that never leaves the phone's secure storage,
-  leaves them out of backups, and hides its window from screenshots. It warns, before sending the
-  password, when a computer's certificate changes.
+- The phone app keeps passwords encrypted with a key that never leaves the phone's secure storage, and
+  leaves them out of backups. It warns, before sending the password, when a computer's certificate
+  changes. On Android 13 or later it hides its picture from the list of recent apps.
 - VNC does not encrypt the screen. Use it over Tailscale, which does, or on a network you trust.
 - The computers' RDP and VNC ports are open to their local network, protected by their passwords.
   Block them there with a firewall if you do not trust that network.
