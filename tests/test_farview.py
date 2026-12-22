@@ -21,6 +21,12 @@ PATH=/usr/bin:/bin
 echo "$*" >> "$LOG.args"
 case "$*" in *--update-profile*) cat >> "$LOG.stdin" ;; esac
 """
+FAKE_FREERDP = """#!/bin/sh
+PATH=/usr/bin:/bin
+echo "$*" > "$LOG.freerdp-args"
+cat > "$LOG.freerdp.new"
+mv "$LOG.freerdp.new" "$LOG.freerdp"
+"""
 FAKE_QRENCODE = """#!/bin/sh
 PATH=/usr/bin:/bin
 echo "$*" > "$LOG.qr-args"
@@ -38,7 +44,7 @@ class FarviewCase(unittest.TestCase):
         self.host = socket.create_server(("127.0.0.1", 0))
         self.addCleanup(self.host.close)
         self.port = self.host.getsockname()[1]
-        self.install_remmina(FAKE_REMMINA)
+        self.install("remmina", FAKE_REMMINA)
         self.write_machines(
             self.machine("linux"),
             self.machine("mac", protocol="vnc"),
@@ -60,8 +66,8 @@ class FarviewCase(unittest.TestCase):
     def write_machines(self, *machines: dict) -> None:
         (self.dir / "machines.json").write_text(json.dumps(machines))
 
-    def install_remmina(self, script: str) -> None:
-        path = self.dir / "remmina"
+    def install(self, name: str, script: str) -> None:
+        path = self.dir / name
         path.write_text(script)
         path.chmod(0o755)
 
@@ -170,19 +176,93 @@ class FarviewTest(FarviewCase):
         self.assert_refused(self.farview("linux"), "does not exist")
 
     def test_explains_a_missing_or_failing_remmina(self) -> None:
-        self.install_remmina("#!/bin/sh\nexit 3\n")
+        self.install("remmina", "#!/bin/sh\nexit 3\n")
         self.assert_refused(self.farview("linux"), "could not save the settings for LINUX")
 
         (self.dir / "remmina").unlink()
         self.assert_refused(self.farview("linux"), "Remmina is not installed")
 
+    def test_opens_another_monitor_on_the_next_port(self) -> None:
+        self.write_machines(self.machine("desk", port=self.port - 1, monitors=2))
+        self.assertEqual(self.farview("desk", "--monitor", "2").returncode, 0)
+        self.assertIn(f"-c {self.profile('desk-monitor-2')}", self.opened())
+        lines = self.profile("desk-monitor-2").read_text().splitlines()
+        self.assertIn(f"server=127.0.0.1:{self.port}", lines)
+        self.assertIn("name=DESK, monitor 2", lines)
+
+    def test_the_first_monitor_is_the_computer_itself(self) -> None:
+        self.write_machines(self.machine("desk", monitors=2))
+        self.farview("desk", "--monitor", "1")
+        self.assertIn(f"-c {self.profile('desk')}", self.opened())
+
+    def test_refuses_a_monitor_that_is_not_there(self) -> None:
+        self.write_machines(self.machine("desk", monitors=2), self.machine("linux"))
+        self.assert_refused(self.farview("desk", "--monitor", "3"), "DESK has 2 monitors")
+        self.assert_refused(self.farview("desk", "--monitor", "0"), "DESK has 2 monitors")
+        self.assert_refused(
+            self.farview("linux", "--monitor", "2"), 'LINUX has 1 monitor.*"monitors"'
+        )
+        self.write_machines(self.machine("desk", monitors="two"))
+        self.assert_refused(self.farview("desk"), '"monitors" must be a number from 1 to 4')
+
+
+class FreeRdpTest(FarviewCase):
+    """Without Remmina, as on a Mac."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        (self.dir / "remmina").unlink()
+        self.install("sdl-freerdp", FAKE_FREERDP)
+
+    def given(self) -> list:
+        deadline = time.monotonic() + 10
+        while not self.logged("freerdp"):
+            self.assertLess(time.monotonic(), deadline, "FreeRDP was not started")
+            time.sleep(0.01)
+        return self.logged("freerdp").splitlines()
+
+    def test_opens_a_window_and_hides_the_password(self) -> None:
+        result = self.farview("linux")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        given = self.given()
+        self.assertIn(f"/v:127.0.0.1:{self.port}", given)
+        self.assertIn("/u:user", given)
+        self.assertIn(f"/p:{SECRET}", given)
+        self.assertIn("/t:LINUX", given)
+        # The other way around, FreeRDP opens a 4:3 window and squeezes the picture into it.
+        self.assertIn("/size:1280x720", given)
+        self.assertIn("/smart-sizing", given)
+        self.assertNotIn("/f", given)
+        self.assertEqual(self.logged("freerdp-args"), "/args-from:stdin\n")
+
+    def test_never_skips_the_certificate_check(self) -> None:
+        self.farview("linux")
+        self.assertFalse([each for each in self.given() if "cert" in each])
+
+    def test_opens_another_monitor_in_full_screen(self) -> None:
+        self.write_machines(self.machine("desk", port=self.port - 1, monitors=2))
+        self.farview("desk", "-m", "2", "-f")
+        given = self.given()
+        self.assertIn(f"/v:127.0.0.1:{self.port}", given)
+        self.assertIn("/t:DESK, monitor 2", given)
+        self.assertIn("/f", given)
+
+    def test_refuses_a_line_break_that_would_add_options(self) -> None:
+        self.write_machines(self.machine("linux", password="a\n/cert:ignore"))
+        self.assert_refused(self.farview("linux"), "line break")
+
+    def test_says_when_the_window_does_not_open(self) -> None:
+        self.install("sdl-freerdp", "#!/bin/sh\nexit 3\n")
+        self.assert_refused(self.farview("linux"), "FreeRDP stopped at once")
+
+    def test_cannot_open_a_mac(self) -> None:
+        self.assert_refused(self.farview("mac"), "needs Remmina")
+
 
 class PairTest(FarviewCase):
     def setUp(self) -> None:
         super().setUp()
-        path = self.dir / "qrencode"
-        path.write_text(FAKE_QRENCODE)
-        path.chmod(0o755)
+        self.install("qrencode", FAKE_QRENCODE)
         self.turned_away = 0
         self.certificate = self.answer_like_a_computer()
 
@@ -264,6 +344,11 @@ class PairTest(FarviewCase):
     def test_leaves_out_an_unknown_keyboard(self) -> None:
         self.farview("--pair", "linux")
         self.assertNotIn("keyboard", json.loads((self.dir / "log.qr").read_text()))
+
+    def test_tells_how_many_monitors_there_are(self) -> None:
+        self.write_machines(self.machine("linux", monitors=3))
+        self.farview("--pair", "linux")
+        self.assertEqual(json.loads((self.dir / "log.qr").read_text())["monitors"], 3)
 
     def test_hides_the_password_from_other_programs(self) -> None:
         result = self.farview("--pair", "linux")

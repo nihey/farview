@@ -9,6 +9,16 @@
     "keyboard": "us"
   },
   {
+    "id": "desktop",
+    "name": "Desktop with two monitors",
+    "protocol": "rdp",
+    "host": "100.64.0.12",
+    "username": "farview",
+    "password": "the password given to bin/farview-share",
+    "keyboard": "us",
+    "monitors": 2
+  },
+  {
     "id": "mac",
     "name": "MacBook",
     "protocol": "vnc",

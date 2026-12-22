@@ -1,7 +1,8 @@
 #!/usr/bin/python3
 """See and control one of your computers in a window.
 
-Reads the computers from machines.json and connects straight to them with Remmina.
+Reads the computers from machines.json and connects straight to them with Remmina or, where there
+is none, as on a Mac, with FreeRDP.
 """
 
 from __future__ import annotations
@@ -28,7 +29,10 @@ PROFILES = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share")
 DEFAULT_PORTS = {"rdp": 3389, "vnc": 5900}
 REQUIRED_FIELDS = ("id", "name", "protocol", "host", "username", "password")
 REACH_TIMEOUT_SECONDS = 3
+MOST_MONITORS = 4  # as many as farview-share offers
 SECTION = "remmina"
+FREERDP_PROGRAMS = ("sdl-freerdp", "sdl-freerdp3")
+FREERDP_START_SECONDS = 1
 
 # The first message of RDP, asking for TLS with a login before the desktop (NLA).
 RDP_HELLO = bytes.fromhex("030000130ee000000000000100080003000000")
@@ -72,11 +76,31 @@ def load_machines() -> list[dict]:
             raise FarviewError(f'{label}: "id" may only have lowercase letters, digits and dashes.')
         if machine["protocol"] not in DEFAULT_PORTS:
             raise FarviewError(f'{label}: "protocol" must be "rdp" or "vnc".')
+        if machine.get("monitors", 1) not in range(1, MOST_MONITORS + 1):
+            raise FarviewError(f'{label}: "monitors" must be a number from 1 to {MOST_MONITORS}.')
     return machines
 
 
 def port_of(machine: dict) -> int:
     return machine.get("port") or DEFAULT_PORTS[machine["protocol"]]
+
+
+def monitor_of(machine: dict, number: int) -> dict:
+    """The computer, as if that monitor was its only one. farview-share gives each its own port."""
+    count = machine.get("monitors", 1)
+    if not 1 <= number <= count:
+        raise FarviewError(
+            f"{machine['name']} has {count} monitor{'s' if count > 1 else ''}, "
+            f'according to "monitors" in {MACHINES}.'
+        )
+    if number == 1:
+        return machine
+    return {
+        **machine,
+        "id": f"{machine['id']}-monitor-{number}",
+        "name": f"{machine['name']}, monitor {number}",
+        "port": port_of(machine) + number - 1,
+    }
 
 
 def is_reachable(machine: dict) -> bool:
@@ -136,13 +160,23 @@ def not_answering(machine: dict) -> FarviewError:
 
 def open_window(machine: dict, fullscreen: bool) -> None:
     remmina = shutil.which("remmina")
-    if not remmina:
+    freerdp = next(filter(None, map(shutil.which, FREERDP_PROGRAMS)), None)
+    if not remmina and not freerdp:
         raise FarviewError(
-            "Remmina is not installed. Install it with its RDP and VNC plugins; see README.md."
+            "Remmina is not installed. Install it with its RDP and VNC plugins; see README.md. "
+            "On a Mac, install FreeRDP instead: brew install freerdp"
         )
+    if not remmina and machine["protocol"] != "rdp":
+        raise FarviewError(f"Opening {machine['name']} needs Remmina: FreeRDP only speaks RDP.")
     if not is_reachable(machine):
         raise not_answering(machine)
+    if remmina:
+        open_with_remmina(remmina, machine, fullscreen)
+    else:
+        open_with_freerdp(freerdp, machine, fullscreen)
 
+
+def open_with_remmina(remmina: str, machine: dict, fullscreen: bool) -> None:
     profile = write_profile(machine)
     # Through standard input, because any program can read another's arguments. Remmina
     # keeps the password in the desktop keyring.
@@ -159,9 +193,42 @@ def open_window(machine: dict, fullscreen: bool) -> None:
     command = [remmina, "--no-tray-icon", "-c", profile]
     if fullscreen:
         command.insert(1, "--enable-fullscreen")
-    subprocess.Popen(
+    start(command)
+
+
+def open_with_freerdp(freerdp: str, machine: dict, fullscreen: bool) -> None:
+    """It asks about a new certificate itself, before sending the password."""
+    options = [
+        f"/v:{machine['host']}:{port_of(machine)}",
+        f"/u:{machine['username']}",
+        f"/p:{machine['password']}",
+        f"/t:{machine['name']}",
+        "/size:1280x720",
+        "/smart-sizing",  # the picture shrinks or grows to fit the window
+        "/sound",
+        "+clipboard",
+    ]
+    if fullscreen:
+        options.append("/f")
+    # One option per line, so a line break inside one would add another.
+    if any("\n" in option for option in options):
+        raise FarviewError(f"{machine['id']} in {MACHINES} has a line break in its settings.")
+    # Through standard input, because any program can read another's arguments.
+    process = start([freerdp, "/args-from:stdin"], stdin=subprocess.PIPE)
+    try:
+        process.communicate("\n".join(options).encode() + b"\n", FREERDP_START_SECONDS)
+    except subprocess.TimeoutExpired:
+        return  # still running, as it should
+    if process.returncode != 0:
+        raise FarviewError(
+            f"FreeRDP stopped at once. To see why, run: {freerdp} /v:{machine['host']}"
+        )
+
+
+def start(command: list, stdin: int = subprocess.DEVNULL) -> subprocess.Popen:
+    return subprocess.Popen(
         command,
-        stdin=subprocess.DEVNULL,
+        stdin=stdin,
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
         start_new_session=True,
@@ -216,8 +283,9 @@ def show_pairing_code(machine: dict) -> None:
         "password": machine["password"],
         "certificate": certificate_of(machine),
     }
-    if machine.get("keyboard"):
-        pairing["keyboard"] = machine["keyboard"]
+    for optional in ("keyboard", "monitors"):
+        if machine.get(optional):
+            pairing[optional] = machine[optional]
     code = subprocess.run(
         [qrencode, "-t", "ANSIUTF8", "-l", "L", "-m", "2"],
         input=json.dumps(pairing, ensure_ascii=False, separators=(",", ":")),
@@ -246,6 +314,9 @@ def main() -> None:
     parser.add_argument("computer", nargs="?", help="which one to open; lists them if left out")
     parser.add_argument("-f", "--fullscreen", action="store_true", help="open in full screen")
     parser.add_argument(
+        "-m", "--monitor", type=int, default=1, help="which monitor to open; the main one is 1"
+    )
+    parser.add_argument(
         "-p", "--pair", action="store_true", help="show the code that adds it to the phone app"
     )
     arguments = parser.parse_args()
@@ -263,7 +334,7 @@ def main() -> None:
     if arguments.pair:
         show_pairing_code(machine)
     else:
-        open_window(machine, arguments.fullscreen)
+        open_window(monitor_of(machine, arguments.monitor), arguments.fullscreen)
 
 
 if __name__ == "__main__":

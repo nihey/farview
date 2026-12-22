@@ -1,20 +1,23 @@
 # farview
 
-See and control your own computers' screens in a window on your Linux desktop: a private alternative
-to AnyDesk and TeamViewer, without a company in the middle.
+See and control your own computers' screens in a window on your Linux desktop or Mac: a private
+alternative to AnyDesk and TeamViewer, without a company in the middle.
 
 ```bash
 farview              # list your computers and which ones answer
 farview office       # open one in a window
 farview office -f    # open it in full screen
+farview office -m 2  # open its second monitor
 farview office --pair   # show a code that adds it to the phone app
 ```
 
 - Mouse, keyboard and clipboard text in both directions.
 - Controls Linux with GNOME (Wayland or X11) and macOS. Nothing to install on them: farview uses the
   screen sharing they already have, RDP on GNOME and VNC on macOS.
-- Connects straight to the computer with [Remmina](https://remmina.org), over your local network or
-  [Tailscale](https://tailscale.com).
+- Shows every monitor of a computer with GNOME, each in its own window, with the server in
+  [step 1](#1-prepare-each-computer-you-want-to-control).
+- Connects straight to the computer with [Remmina](https://remmina.org), or [FreeRDP](https://www.freerdp.com)
+  on a Mac, over your local network or [Tailscale](https://tailscale.com).
 - [Native apps](#phone-apps) for Android and iPhone do the same from a phone.
 
 | Computer to control        | Status                                                           |
@@ -42,6 +45,22 @@ openssl rand -base64 24 > rdp-password
 
 Copy the password into `machines.json` in step 2, then delete the `rdp-password` file.
 
+**Linux with GNOME and more than one monitor.** GNOME's own sharing shows only the main one. To reach
+all of them, up to four, use `farview-share` instead of `setup-gnome.sh`. On that computer, in a
+folder with this repository:
+
+```bash
+sudo apt install build-essential cmake curl pkg-config libpipewire-0.3-dev libei-dev libsystemd-dev
+hosts/build-screen-server.sh                       # once; FreeRDP and OpenSSL, takes some minutes
+openssl rand -hex 16 > share-password
+bin/farview-share --setup farview < share-password    # starts now and at every login
+```
+
+It records a monitor only while someone is connected to it, and only devices on your Tailscale
+network can connect. To use another network, add for example `--address 192.168.0.5 --from
+192.168.0.0/24` to the last command. To turn it off, run
+`systemctl --user disable --now farview-share`.
+
 **macOS.** Follow [hosts/macos.md](hosts/macos.md). Update macOS before turning on Screen Sharing.
 
 ### 2. List them
@@ -59,6 +78,7 @@ chmod 600 machines.json
 | `host`, `port`         | Address, such as the Tailscale one; the port defaults to 3389 or 5900          |
 | `username`, `password` | The RDP login chosen above, or the macOS user                                  |
 | `keyboard`             | Optional, for the phone app: the computer's layout, such as `us` or `br`       |
+| `monitors`             | Optional: how many `farview-share` shows. Each uses the port after the last    |
 
 ### 3. Install the command
 
@@ -68,11 +88,14 @@ sudo apt install remmina remmina-plugin-rdp remmina-plugin-vnc remmina-plugin-se
 # Fedora
 sudo dnf install remmina remmina-plugins-rdp remmina-plugins-vnc remmina-plugins-secret
 
+# macOS; it opens Linux computers only
+brew install freerdp
+
 mkdir -p ~/.local/bin
 ln -s "$PWD/bin/farview" ~/.local/bin/farview
 ```
 
-It needs Python 3.10 or later at `/usr/bin/python3`, and Remmina from your distribution, not from
+It needs Python 3.9 or later at `/usr/bin/python3`, and Remmina from your distribution, not from
 Flatpak or Snap. It reads `machines.json` from this folder each time it runs, or the file named in `FARVIEW_MACHINES`.
 Window settings you change in Remmina are kept.
 
@@ -108,6 +131,7 @@ also type the details in.
 - One finger moves the pointer like a trackpad, or touches the screen directly: the "Touch" button
   changes it. Tap to click, two fingers to scroll or zoom, long press for a right click, or long
   press and move to drag.
+- "Monitor 2" shows the next monitor of a computer that has more than one.
 - The keyboard types letters with accents, and has Ctrl, Alt, Super, Tab, Esc and arrows.
 - The app opens with the phone's fingerprint, face or passcode, and locks again after a minute away.
 
@@ -117,28 +141,34 @@ also type the details in.
   of a logged-in user, not the login screen.
 - **A locked GNOME session cannot be controlled**, and locking it ends the connection. Turn off
   automatic locking under Settings > Privacy > Screen Lock if the computer is somewhere safe.
+- A computer that suspends does not answer. See Settings > Power.
 
 ## Security
 
 - `machines.json` holds passwords in plain text. Git ignores it. Remmina keeps its own copy in the
   desktop keyring.
-- **The first time you open a Linux computer, Remmina shows the fingerprint of its certificate** and
-  sends no password until you accept. Compare it with `grdctl status` on that computer. It asks again
-  only if the certificate changes.
+- **The first time you open a Linux computer, the fingerprint of its certificate is shown**, and no
+  password is sent until you accept. Compare it with `grdctl status` on that computer or, with
+  `farview-share`, with
+  `openssl x509 -noout -fingerprint -sha256 -in ~/.config/farview-share/freerdp/shadow/shadow.crt`.
+  You are asked once for each monitor, and again only if the certificate changes.
+- `farview-share` keeps its password as an NT hash, which is weak, in a file only you can read. Give it
+  a long random password that you use nowhere else.
 - Copied text is shared automatically with the open computer, in both directions.
 - The phone apps keep passwords on the phone only: in the Keychain on iPhone, and on Android encrypted
   with a key that never leaves its secure storage. They warn, before sending the password, when a
   computer's certificate changes. The list of recent apps does not show their picture, except on
   Android 12 or earlier.
 - VNC does not encrypt the screen. Use it over Tailscale, which does, or on a network you trust.
-- The computers' RDP and VNC ports are open to their local network, protected by their passwords.
-  Block them there with a firewall if you do not trust that network.
+- The RDP port of GNOME and the VNC port of macOS are open to their local network, protected by their
+  passwords. Block them there with a firewall if you do not trust that network. `farview-share` answers
+  only on the Tailscale address, unless you choose another.
 
 ## Development
 
 ```bash
 python3 -m unittest discover tests
-black -l 100 bin/farview tests
+black -l 100 bin/farview bin/farview-share tests mobile
 (cd mobile/android && ./gradlew :logic:test)
 swift test --package-path mobile/ios/Logic
 ```

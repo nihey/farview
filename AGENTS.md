@@ -2,10 +2,15 @@
 
 A terminal command that opens one of your own computers in a window. `README.md` covers setup.
 
-- `bin/farview`: the whole program. Python 3 standard library only, run by `/usr/bin/python3`, so it
-  works from any shell. It writes a Remmina profile and starts Remmina.
-- `tests/`: `unittest`, running the real command against a fake Remmina.
-- `hosts/`: how to prepare the computers to control.
+- `bin/farview`: the command. Python 3 standard library only, run by `/usr/bin/python3`, so it
+  works from any shell; 3.9 on a Mac. It writes a Remmina profile and starts Remmina or, without
+  Remmina, gives the options to FreeRDP's `sdl-freerdp`.
+- `bin/farview-share`: shares every monitor of a GNOME computer, for which GNOME's own sharing is
+  not enough. Also standard library only. It listens on one port per monitor, starts FreeRDP's shadow
+  server on a private socket when a visitor speaks RDP, and passes the bytes on.
+- `tests/`: `unittest`, running the real commands against a fake Remmina, FreeRDP and screen server.
+- `hosts/`: how to prepare the computers to control. `build-screen-server.sh` builds the shadow server
+  with FreeRDP's Mutter support, which distributions leave out.
 - `mobile/core/`: the C library under both phone apps: an RDP session over FreeRDP
   behind the small API in `farview.h`. `build-deps.sh` builds FreeRDP and OpenSSL for each system.
 - `mobile/android/`: the Android app, Kotlin and Compose. `logic/` is plain Kotlin with tests and knows
@@ -25,7 +30,8 @@ An earlier version was a web page with a gateway (`guacd`). It was removed on 20
 
 - **Never commit real names, addresses, accounts or credentials**, in tests and docs too. Use
   `192.0.2.x`, `100.64.0.x` and generic names. `machines.json` stays ignored.
-- Pass a password to Remmina through standard input only: any program can read another's arguments.
+- Pass a password to another program through standard input only: any program can read another's
+  arguments.
 - Keep what Remmina saved in a profile. `WINDOW_DEFAULTS` apply only to a new one.
 - `python3 -m unittest discover tests` must pass before a commit. Format with `black -l 100`.
 - For `mobile/core`, also run its tests against the private desktop, never a real computer:
@@ -57,10 +63,11 @@ An earlier version was a web page with a gateway (`guacd`). It was removed on 20
 their tests.
 
     {"farview":1,"name":"Office","hosts":["192.0.2.7","100.64.0.10"],"port":3389,
-     "username":"farview","password":"...","keyboard":"br","certificate":"ab:cd:..."}
+     "username":"farview","password":"...","keyboard":"br","monitors":2,"certificate":"ab:cd:..."}
 
-`port`, `keyboard` and `certificate` (SHA-256) are optional. The app tries every host and uses the
-first that answers. Scanning a computer it already has, by host and port, updates it.
+`port`, `keyboard`, `monitors` and `certificate` (SHA-256) are optional. Monitor N is at
+`port + N - 1`. The app tries every host and uses the first that answers. Scanning a computer it
+already has, by host and port, updates it.
 
 ## Learned the hard way
 
@@ -78,6 +85,13 @@ first that answers. Scanning a computer it already has, by host and port, update
   gives up after some seconds and the app offers to try again. If a test fails that way, repeat it.
 - After several hundred sessions in a row GNOME's service can crash; start the test desktop again.
   Only checking whether the port answers did it no harm (690 times in 45 seconds).
+- The shadow server records from its start, not from the first visitor, and exits at once when its
+  monitor does not exist. That is why `farview-share` starts it late and stops it early.
+- It takes any connection for a visitor, and the phone apps knock on the port just to see whether the
+  computer is on. `farview-share` starts nothing before the first byte of RDP.
+- On X11, GNOME records black where a full-screen window is on top of all others, because it shows that
+  window straight on the screen. `farview-share` keeps a pixel above it while someone watches. When you
+  test sharing, look at the picture, not only at its size.
 - FreeRDP needs a home folder; on Android the app sets `HOME` before the library starts.
 - Defining `FARVIEW_LOG` turns on FreeRDP's messages. They can name the computer: never ship it.
 - iOS offers to save any password typed in a form, and would sync it. `EditScreen` empties the field
