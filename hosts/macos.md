@@ -7,8 +7,7 @@
 2. Open **System Settings > General > Sharing** and turn on **Screen Sharing**. If **Remote
    Management** is on, turn it off; the two exclude each other.
 3. Click the info button next to it and allow access for **Only these users**: your own.
-4. Add the Mac to `machines.json` with `"protocol": "vnc"` and your macOS user name and password,
-   then run `docker compose restart web` if you use the web page.
+4. Add the Mac to `machines.json` with `"protocol": "vnc"` and your macOS user name and password.
 
 Turning Screen Sharing on from the command line is not a substitute for step 2: recent macOS
 versions may then only allow watching, not control.

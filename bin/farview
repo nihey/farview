@@ -1,8 +1,7 @@
 #!/usr/bin/python3
 """See and control one of your computers in a window.
 
-Reads the same machines.json as the web page, and connects straight to the computer with
-Remmina: no gateway, no browser.
+Reads the computers from machines.json and connects straight to them with Remmina.
 """
 
 from __future__ import annotations
@@ -23,6 +22,7 @@ MACHINES = Path(os.environ.get("FARVIEW_MACHINES", PROJECT / "machines.json"))
 PROFILES = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share") / "farview"
 
 DEFAULT_PORTS = {"rdp": 3389, "vnc": 5900}
+REQUIRED_FIELDS = ("id", "name", "protocol", "host", "username", "password")
 REACH_TIMEOUT_SECONDS = 3
 SECTION = "remmina"
 
@@ -41,7 +41,7 @@ class FarviewError(Exception):
 
 def load_machines() -> list[dict]:
     try:
-        return json.loads(MACHINES.read_text())
+        machines = json.loads(MACHINES.read_text())
     except FileNotFoundError:
         raise FarviewError(
             f"{MACHINES} does not exist. Copy machines.example.json to it and fill it in."
@@ -49,6 +49,15 @@ def load_machines() -> list[dict]:
     except json.JSONDecodeError:
         # The original message is dropped because the file holds passwords.
         raise FarviewError(f"{MACHINES} is not valid JSON.") from None
+
+    for number, machine in enumerate(machines, start=1):
+        label = f"{machine.get('id', f'computer {number}')} in {MACHINES}"
+        for field in REQUIRED_FIELDS:
+            if not machine.get(field):
+                raise FarviewError(f'{label} has no "{field}".')
+        if machine["protocol"] not in DEFAULT_PORTS:
+            raise FarviewError(f'{label}: "protocol" must be "rdp" or "vnc".')
+    return machines
 
 
 def port_of(machine: dict) -> int:

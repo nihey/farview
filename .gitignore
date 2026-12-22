@@ -1,14 +1,8 @@
-node_modules/
-dist/
-coverage/
-*.log
+__pycache__/
 
 # Private: never commit real machines, credentials or certificates
-.env*
-!.env.example
 machines.json
+.env*
 *.pem
 *.key
 *.crt
-
-.superpowers/
