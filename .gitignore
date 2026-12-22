@@ -6,3 +6,6 @@ machines.json
 *.pem
 *.key
 *.crt
+
+# Downloaded and built dependencies of the mobile apps
+mobile/.build/

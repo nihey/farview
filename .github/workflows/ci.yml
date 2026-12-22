@@ -23,5 +23,5 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
-      - run: pipx run black==24.8.0 --check -l 100 bin/farview tests
-      - run: shellcheck hosts/setup-gnome.sh
+      - run: pipx run black==24.8.0 --check -l 100 bin/farview tests mobile
+      - run: shellcheck hosts/setup-gnome.sh mobile/core/*.sh mobile/tools/*.sh
