@@ -1,0 +1,165 @@
+#!/usr/bin/python3
+"""See and control one of your computers in a window.
+
+Reads the same machines.json as the web page, and connects straight to the computer with
+Remmina: no gateway, no browser.
+"""
+
+from __future__ import annotations
+
+import argparse
+import configparser
+import json
+import os
+import shutil
+import socket
+import subprocess
+import sys
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+
+PROJECT = Path(__file__).resolve().parent.parent
+MACHINES = Path(os.environ.get("FARVIEW_MACHINES", PROJECT / "machines.json"))
+PROFILES = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share") / "farview"
+
+DEFAULT_PORTS = {"rdp": 3389, "vnc": 5900}
+REACH_TIMEOUT_SECONDS = 3
+SECTION = "remmina"
+
+# Only for a new profile: Remmina saves the user's own choices over them.
+WINDOW_DEFAULTS = {
+    "viewmode": "1",  # a window, not full screen
+    "scale": "1",  # shrink the picture to fit
+    "window_width": "1600",
+    "window_height": "950",
+}
+
+
+class FarviewError(Exception):
+    """A problem to show without a stack trace."""
+
+
+def load_machines() -> list[dict]:
+    try:
+        return json.loads(MACHINES.read_text())
+    except FileNotFoundError:
+        raise FarviewError(
+            f"{MACHINES} does not exist. Copy machines.example.json to it and fill it in."
+        ) from None
+    except json.JSONDecodeError:
+        # The original message is dropped because the file holds passwords.
+        raise FarviewError(f"{MACHINES} is not valid JSON.") from None
+
+
+def port_of(machine: dict) -> int:
+    return machine.get("port") or DEFAULT_PORTS[machine["protocol"]]
+
+
+def is_reachable(machine: dict) -> bool:
+    try:
+        address = (machine["host"], port_of(machine))
+        with socket.create_connection(address, REACH_TIMEOUT_SECONDS):
+            return True
+    except OSError:
+        return False
+
+
+def list_machines(machines: list[dict]) -> None:
+    with ThreadPoolExecutor() as pool:
+        reachable = list(pool.map(is_reachable, machines))
+    id_width = max((len(machine["id"]) for machine in machines), default=0)
+    name_width = max((len(machine["name"]) for machine in machines), default=0)
+    for machine, ready in zip(machines, reachable):
+        state = "ready" if ready else "not answering"
+        print(f"{machine['id']:<{id_width}}  {machine['name']:<{name_width}}  {state}")
+
+
+def write_profile(machine: dict) -> Path:
+    """Creates or updates the Remmina profile, keeping what Remmina saved in it."""
+    PROFILES.mkdir(mode=0o700, parents=True, exist_ok=True)
+    path = PROFILES / f"{machine['id']}.remmina"
+
+    profile = configparser.ConfigParser(interpolation=None)
+    profile.optionxform = str
+    profile.read(path)
+    if not profile.has_section(SECTION):
+        profile[SECTION] = WINDOW_DEFAULTS
+    profile[SECTION].update(
+        {
+            "name": machine["name"],
+            "protocol": machine["protocol"].upper(),
+            "server": f"{machine['host']}:{port_of(machine)}",
+            "username": machine["username"],
+            "disableclipboard": "0",
+        }
+    )
+    if machine["protocol"] == "rdp":
+        # Without a fingerprint to compare, asking about the certificate would not help.
+        profile[SECTION]["cert_ignore"] = "0" if machine.get("certFingerprint") else "1"
+
+    descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(descriptor, "w") as file:
+        profile.write(file, space_around_delimiters=False)
+    return path
+
+
+def open_window(machine: dict, fullscreen: bool) -> None:
+    remmina = shutil.which("remmina")
+    if not remmina:
+        raise FarviewError(
+            "Remmina is not installed. "
+            "Run: sudo apt install remmina remmina-plugin-rdp remmina-plugin-vnc"
+        )
+    if not is_reachable(machine):
+        raise FarviewError(
+            f"{machine['name']} is not answering. "
+            "Check that it is on, awake and connected to the network."
+        )
+
+    profile = write_profile(machine)
+    # Through standard input, because any program can read another's arguments. Remmina
+    # keeps the password in the desktop keyring.
+    saved = subprocess.run(
+        [remmina, "--update-profile", profile, "--set-option", "password"],
+        input=machine["password"] + "\n",
+        text=True,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+    if saved.returncode != 0:
+        raise FarviewError(f"Remmina could not save the settings for {machine['name']}.")
+
+    command = [remmina, "--no-tray-icon", "-c", profile]
+    if fullscreen:
+        command.insert(1, "--enable-fullscreen")
+    subprocess.Popen(
+        command,
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        start_new_session=True,
+    )
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(prog="farview", description=__doc__.split("\n")[0])
+    parser.add_argument("computer", nargs="?", help="which one to open; lists them if left out")
+    parser.add_argument("-f", "--fullscreen", action="store_true", help="open in full screen")
+    arguments = parser.parse_args()
+
+    machines = load_machines()
+    if not arguments.computer:
+        list_machines(machines)
+        return
+    machine = next((each for each in machines if each["id"] == arguments.computer), None)
+    if not machine:
+        known = ", ".join(each["id"] for each in machines)
+        raise FarviewError(f"There is no computer called {arguments.computer}. Known: {known}")
+    open_window(machine, arguments.fullscreen)
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except FarviewError as error:
+        sys.exit(f"farview: {error}")

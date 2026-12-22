@@ -1,6 +1,6 @@
 # farview
 
-Browser-based remote desktop gateway. `README.md` covers setup; this file covers how it is built.
+Remote desktop for your own computers: a web page with a gateway, and a terminal command. `README.md` covers setup; this file covers how it is built.
 
 ## Stack
 
@@ -10,6 +10,9 @@ data is a hand-written list of machines.
 - `src/server`: Express 5 and `ws`. Relative imports end in `.js`.
 - `src/web`: Vite, React 19, Tailwind v4, shadcn/ui (`components/ui`), lucide-react. `@/` is
   `src/web`.
+- `bin/farview`: the terminal command. Python 3 standard library only, so it runs from any shell
+  without Node. It writes a Remmina profile and starts Remmina; it shares only `machines.json` with the
+  web page. Tests are in `src/cli` and use a fake Remmina.
 - `guacd` 1.6.0 (Docker) speaks RDP and VNC. Older versions cannot connect to GNOME.
 
 ## How a connection works
@@ -30,11 +33,14 @@ data is a hand-written list of machines.
   leave the server; `toPublicMachine` is the only public view.
 - Nothing from the browser reaches guacd before its `ready`; otherwise the browser could answer the
   handshake itself and choose any host.
+- The command passes a password to Remmina through standard input only, never as an argument.
 - `guacd` has no authentication: never publish its port.
 - The web service is published on loopback only.
 
 ## Learned the hard way
 
+- Testing against a real computer types and clicks on its real screen. Ask first if someone may be
+  using it.
 - `grdctl rdp set-credentials` crashes when stdin is a pipe, hence `script` in `setup-gnome.sh`.
 - Guacamole element lengths count Unicode code points, not bytes or UTF-16 units.
 - guacd may send screen data in the same packet as `ready`; dropping it leaves parts of the screen

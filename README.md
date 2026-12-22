@@ -1,21 +1,27 @@
 # farview
 
-See and control your own computers' screens from any browser: a private alternative to AnyDesk and
-TeamViewer, without a company in the middle.
+See and control your own computers' screens, in a window on a Linux desktop or in any browser: a
+private alternative to AnyDesk and TeamViewer, without a company in the middle.
 
 - Mouse, keyboard with accents, clipboard text in both directions, full screen.
-- Works on a phone: trackpad or direct touch, zoom that follows the pointer, on-screen keyboard.
+- In the browser, works on a phone: trackpad or direct touch, zoom that follows the pointer, on-screen keyboard.
 - Linux with GNOME (Wayland or X11) and macOS. Nothing to install on them: farview uses the screen
   sharing they already have.
 
 ```
+farview command ──────────────────────────────┬─RDP──> Linux (GNOME)
+                                              └─VNC──> macOS
+
 browser ──HTTPS/WebSocket──> farview ──> guacd ──RDP──> Linux (GNOME)
           (tailnet only)                       └─VNC──> macOS
 ```
 
 ## Setup
 
-You need one always-on machine with Docker and [Tailscale](https://tailscale.com), called the
+The `farview` command needs only step 1, a `machines.json` and
+[Remmina](#open-a-window-from-the-terminal). The rest is for the web page.
+
+For the web page you need one always-on machine with Docker and [Tailscale](https://tailscale.com), called the
 gateway below. Every device involved must be on the same tailnet.
 
 ### 1. Prepare each computer
@@ -68,6 +74,27 @@ Serve. `tailscale serve status` then shows the address to open.
 
 After changing `machines.json`, run `docker compose restart web`. After changing `.env`, run
 `docker compose up -d`. If the page does not open, `docker compose logs web` says why.
+
+## Open a window from the terminal
+
+On a Linux desktop, this connects straight to the computer: no browser, no Docker, no gateway.
+
+```bash
+sudo apt install remmina remmina-plugin-rdp remmina-plugin-vnc remmina-plugin-secret
+ln -s "$PWD/bin/farview" ~/.local/bin/farview
+```
+
+```bash
+farview              # list your computers and which ones answer
+farview office       # open one in a window
+farview office -f    # open it in full screen
+```
+
+It reads `machines.json` from this folder, or from the path in `FARVIEW_MACHINES`, each time it runs.
+Window settings you change in Remmina are kept. Remmina stores the password in the desktop keyring.
+
+`keyboardLayout` is not used here. With a `certFingerprint`, Remmina shows the computer's fingerprint
+and asks you to accept it; without one, it connects without checking.
 
 ## Limits
 
