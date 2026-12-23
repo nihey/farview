@@ -3,6 +3,8 @@
 See and control your own computers' screens in a window on your Linux desktop or Mac: a private
 alternative to AnyDesk and TeamViewer, without a company in the middle.
 
+![The screen of another computer in a window on a Linux desktop](docs/window.png)
+
 ```bash
 farview              # list your computers and which ones answer
 farview office       # open one in a window
@@ -144,6 +146,8 @@ also type the details in.
 Agents such as Claude Code and Codex can see and control the same Linux computers, with a command or
 over [MCP](https://modelcontextprotocol.io), without opening a window. One agent can use several
 computers at the same time, and several agents can work on one computer each.
+
+![Three computers, each with a job that an agent has finished](docs/agents.png)
 
 On the Linux computer where the agents run:
 
