@@ -224,7 +224,7 @@ class FarviewTest(FarviewCase):
         self.assert_refused(self.farview("linux"), 'linux.* has no "host"')
 
         self.write_machines(self.machine("linux", protocol="ssh"))
-        self.assert_refused(self.farview("linux"), 'linux.*"rdp" or "vnc"')
+        self.assert_refused(self.farview("linux"), 'linux.*"rdp", "vnc", "android" or "ios"')
 
         self.write_machines(self.machine("../linux"))
         self.assert_refused(self.farview(), '"id" may only have')

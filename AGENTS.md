@@ -5,10 +5,14 @@ A terminal command that opens one of your own computers in a window. `README.md`
 - `bin/farview`: the command. Python 3 standard library only, run by `/usr/bin/python3`, so it
   works from any shell; 3.9 on a Mac. It writes a Remmina profile and starts Remmina or, without
   Remmina, gives the options to FreeRDP's `sdl-freerdp`.
-- `farview/`: the Python package behind it. `machines.py` reads `machines.json`. The rest is for agents:
-  `session.py` calls the C library with `ctypes`, `screen.py` has what can be done with a screen,
-  `agents.py` the permission and the actions of the command line, and `mcp.py` the MCP server. An action
-  goes in `screen.py` and then in both `ACTIONS` and `TOOLS`.
+- `farview/`: the Python package behind it. `machines.py` reads `machines.json`. The rest is for
+  agents, USB phones and overview windows: `session.py` calls the C library with `ctypes`,
+  `screen.py` has what can be done with a computer screen, `phones.py` handles USB-connected
+  Android (`adb`) and iPhone (`usbmuxd` + `pymobiledevice3`) locally or over SSH, `imaging.py`
+  decodes/scales PNGs and composes overview grids, `overview.py` fetches all screens in parallel,
+  `viewer.py` shows live `tkinter` windows for phones and the all-screens overview, `agents.py`
+  holds permissions and CLI actions, and `mcp.py` runs the MCP server. An action goes in
+  `screen.py` (and `phones.py`) and then in both `ACTIONS` and `TOOLS`.
 - `skills/`: what agents should know to use farview, as skills. `install.sh` links them for Claude Code
   and Codex and adds the MCP server.
 - `bin/farview-share`: shares every monitor of a GNOME computer, for which GNOME's own sharing is

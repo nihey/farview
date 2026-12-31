@@ -6,13 +6,15 @@ alternative to AnyDesk and TeamViewer, without a company in the middle.
 ![The screen of another computer in a window on a Linux desktop](docs/window.png)
 
 ```bash
-farview              # list your computers and which ones answer
+farview              # list your computers and USB phones, and which ones answer
 farview office       # open one in a window
 farview office -f    # open it in full screen
 farview office -m 2  # open its second monitor
 farview office --pair   # show a code that adds it to the phone app
+farview --overview   # oversee all computers and USB phones in one live window
 
 farview office click 640 400 type "Good morning" look screen.png    # for agents and scripts
+farview --overview all.png                                          # one PNG of all allowed screens
 farview --mcp        # the same for agents that speak MCP
 ```
 
@@ -21,16 +23,22 @@ farview --mcp        # the same for agents that speak MCP
   screen sharing they already have, RDP on GNOME and VNC on macOS.
 - Shows every monitor of a computer with GNOME, each in its own window, with the server in
   [step 1](#1-prepare-each-computer-you-want-to-control).
+- Sees phones connected over USB (locally or plugged into another computer over SSH): Android phones
+  via `adb` (view and touch/keyboard control) and iPhones via `pymobiledevice3` (view-only, rootless).
+- Oversees every configured computer monitor and USB phone together in one live window
+  (`farview --overview`) or one labeled PNG (`farview --overview all.png`, and the MCP `overview` tool).
 - Connects straight to the computer with [Remmina](https://remmina.org), or [FreeRDP](https://www.freerdp.com)
   on a Mac, over your local network or [Tailscale](https://tailscale.com).
 - [Native apps](#phone-apps) for Android and iPhone do the same from a phone.
-- [Agents](#agents) such as Claude Code and Codex can use the computers you allow, several at once.
+- [Agents](#agents) such as Claude Code and Codex can use the computers and USB phones you allow, several at once.
 
-| Computer to control        | Status                                                           |
-| -------------------------- | ---------------------------------------------------------------- |
-| Linux, GNOME 46 or later   | Works. Tested with GNOME 48 on Debian 13 and Remmina 1.4.39      |
-| macOS                      | **Not tested yet.** Reports are welcome                          |
-| Other desktops and Windows | Not supported, though any RDP or VNC server may work             |
+| Device to see or control   | Status                                                                 |
+| -------------------------- | ---------------------------------------------------------------------- |
+| Linux, GNOME 46 or later   | Works. Tested with GNOME 48 on Debian 13 and Remmina 1.4.39            |
+| macOS                      | **Not tested yet.** Reports are welcome                                |
+| Android phone over USB     | Works (view + touch/keyboard control), local or over SSH via `adb`     |
+| iPhone over USB            | Works (view-only, rootless), local or over SSH via `pymobiledevice3`   |
+| Other desktops and Windows | Not supported, though any RDP or VNC server may work                   |
 
 ## Setup
 
@@ -69,6 +77,20 @@ network can connect. To use another network, add for example `--address 192.168.
 
 **macOS.** Follow [hosts/macos.md](hosts/macos.md). Update macOS before turning on Screen Sharing.
 
+**Phones connected over USB.** Plug the phone into this computer or into another computer you can
+reach over SSH (with key-based login, so `ssh` does not prompt for a password):
+
+- **Android** (`"protocol": "android"`): enable USB debugging on the phone and install `adb` on the
+  computer the phone is plugged into (`sudo apt install adb`). Works for live viewing, interactive
+  clicking/swiping/typing in a window, and agent control.
+- **iPhone** (`"protocol": "ios"`): trust the computer, turn on Developer Mode (Settings > Privacy &
+  Security > Developer Mode), and have `usbmuxd` plus `pymobiledevice3` (e.g.
+  `uv tool install pymobiledevice3` or `pipx install pymobiledevice3`, or `uvx` on PATH) on the
+  computer the phone is plugged into. View-only, no root required on iOS 17.4+.
+
+Live phone windows and `farview --overview` use Python's `tkinter` (`sudo apt install python3-tk`)
+and `ffmpeg` (optional, recommended for smooth H.264 Android video and fast scaling).
+
 ### 2. List them
 
 ```bash
@@ -80,9 +102,10 @@ chmod 600 machines.json
 | ---------------------- | ------------------------------------------------------------------------------ |
 | `id`                   | Short name to type after `farview`: lowercase letters, digits and dashes       |
 | `name`                 | The window title                                                               |
-| `protocol`             | `rdp` for GNOME, `vnc` for macOS                                               |
-| `host`, `port`         | Address, such as the Tailscale one; the port defaults to 3389 or 5900          |
-| `username`, `password` | The RDP login chosen above, or the macOS user                                  |
+| `protocol`             | `rdp` for GNOME, `vnc` for macOS, `android` or `ios` for a USB phone           |
+| `host`, `port`         | Address (for phones, optional SSH host when plugged into another computer)     |
+| `username`, `password` | Login for RDP/VNC (for phones, `username` is optional SSH user; no `password`) |
+| `serial`               | Optional, for USB phones when more than one is plugged in: adb serial or UDID  |
 | `keyboard`             | Optional, for the phone app: the computer's layout, such as `us` or `br`       |
 | `monitors`             | Optional: how many `farview-share` shows. Each uses the port after the last    |
 

@@ -16,9 +16,17 @@ MACHINES = Path(os.environ.get("FARVIEW_MACHINES", PROJECT / "machines.json"))
 DATA = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share") / "farview"
 
 DEFAULT_PORTS = {"rdp": 3389, "vnc": 5900}
+PHONE_PROTOCOLS = ("android", "ios")
+ALL_PROTOCOLS = (*DEFAULT_PORTS, *PHONE_PROTOCOLS)
 REQUIRED_FIELDS = ("id", "name", "protocol", "host", "username", "password")
+PHONE_REQUIRED_FIELDS = ("id", "name", "protocol")
 REACH_TIMEOUT_SECONDS = 3
 MOST_MONITORS = 4  # as many as farview-share offers
+
+
+def is_phone(machine: dict) -> bool:
+    return machine.get("protocol") in PHONE_PROTOCOLS
+
 
 # The first message of RDP, asking for TLS with a login before the desktop (NLA).
 RDP_HELLO = bytes.fromhex("030000130ee000000000000100080003000000")
@@ -46,15 +54,34 @@ def load_machines() -> list[dict]:
         raise FarviewError(f"{MACHINES} must hold a list of computers, like machines.example.json.")
     for number, machine in enumerate(machines, start=1):
         label = f"{machine.get('id', f'computer {number}')} in {MACHINES}"
-        for field in REQUIRED_FIELDS:
+        protocol = machine.get("protocol")
+        required = PHONE_REQUIRED_FIELDS if protocol in PHONE_PROTOCOLS else REQUIRED_FIELDS
+        for field in required:
             if not machine.get(field):
                 raise FarviewError(f'{label} has no "{field}".')
         # It becomes a file name.
         if not re.fullmatch(r"[a-z0-9-]+", str(machine["id"])):
             raise FarviewError(f'{label}: "id" may only have lowercase letters, digits and dashes.')
-        if machine["protocol"] not in DEFAULT_PORTS:
-            raise FarviewError(f'{label}: "protocol" must be "rdp" or "vnc".')
-        if machine.get("monitors", 1) not in range(1, MOST_MONITORS + 1):
+        if protocol not in ALL_PROTOCOLS:
+            raise FarviewError(f'{label}: "protocol" must be "rdp", "vnc", "android" or "ios".')
+        if protocol in PHONE_PROTOCOLS:
+            if machine.get("monitors", 1) != 1:
+                raise FarviewError(f'{label}: a phone has 1 screen ("monitors" must be 1).')
+            for field in ("host", "username", "serial"):
+                value = machine.get(field)
+                if value is not None:
+                    if (
+                        not isinstance(value, str)
+                        or not value
+                        or value.startswith("-")
+                        or any(ch.isspace() or ord(ch) < 32 for ch in value)
+                    ):
+                        raise FarviewError(f'{label}: "{field}" has an invalid value.')
+            if "port" in machine and machine["port"] is not None:
+                port = machine["port"]
+                if not isinstance(port, int) or isinstance(port, bool) or not 1 <= port <= 65535:
+                    raise FarviewError(f'{label}: "port" must be a number from 1 to 65535.')
+        elif machine.get("monitors", 1) not in range(1, MOST_MONITORS + 1):
             raise FarviewError(f'{label}: "monitors" must be a number from 1 to {MOST_MONITORS}.')
     return machines
 
@@ -91,6 +118,10 @@ def monitor_of(machine: dict, number: int) -> dict:
 
 
 def is_reachable(machine: dict) -> bool:
+    if is_phone(machine):
+        from . import phones
+
+        return phones.is_reachable(machine)
     try:
         address = (machine["host"], port_of(machine))
         with socket.create_connection(address, REACH_TIMEOUT_SECONDS):
@@ -100,6 +131,16 @@ def is_reachable(machine: dict) -> bool:
 
 
 def not_answering(machine: dict) -> FarviewError:
+    if machine.get("protocol") == "android":
+        return FarviewError(
+            f"{machine['name']} is not answering. "
+            "Check that it is connected over USB with USB debugging enabled."
+        )
+    if machine.get("protocol") == "ios":
+        return FarviewError(
+            f"{machine['name']} is not answering. "
+            "Check that it is connected over USB and trusted."
+        )
     return FarviewError(
         f"{machine['name']} is not answering. "
         "Check that it is on, awake and connected to the network."

@@ -25,5 +25,17 @@
     "host": "100.64.0.11",
     "username": "mac-user",
     "password": "that user's macOS password"
+  },
+  {
+    "id": "android",
+    "name": "Android phone",
+    "protocol": "android"
+  },
+  {
+    "id": "iphone",
+    "name": "iPhone on laptop",
+    "protocol": "ios",
+    "host": "100.64.0.10",
+    "username": "farview"
   }
 ]

@@ -27,12 +27,14 @@ from farview.machines import (  # noqa: E402
     FarviewError,
     certificate_of,
     find_machine,
+    is_phone,
     is_reachable,
     load_machines,
     monitor_of,
     not_answering,
     port_of,
 )
+from farview.phones import identify_phone  # noqa: E402
 
 SECTION = "remmina"
 FREERDP_PROGRAMS = ("sdl-freerdp", "sdl-freerdp3")
@@ -90,7 +92,34 @@ def write_profile(machine: dict) -> Path:
     return path
 
 
+def viewer_command(*arguments: str) -> list[str]:
+    custom = os.environ.get("FARVIEW_VIEWER")
+    if custom:
+        return [custom, *arguments]
+    return [sys.executable, "-m", "farview.viewer", *arguments]
+
+
+def open_phone_window(machine: dict, fullscreen: bool) -> None:
+    identify_phone(machine)
+    command = viewer_command("phone", machine["id"])
+    if fullscreen:
+        command.append("--fullscreen")
+    start(command)
+
+
+def open_overview_window(fullscreen: bool) -> None:
+    if not load_machines():
+        raise FarviewError("There are no computers or phones in machines.json.")
+    command = viewer_command("overview")
+    if fullscreen:
+        command.append("--fullscreen")
+    start(command)
+
+
 def open_window(machine: dict, fullscreen: bool) -> None:
+    if is_phone(machine):
+        open_phone_window(machine, fullscreen)
+        return
     remmina = shutil.which("remmina")
     freerdp = next(filter(None, map(shutil.which, FREERDP_PROGRAMS)), None)
     if not remmina and not freerdp:
@@ -233,6 +262,13 @@ def main() -> None:
     parser.add_argument(
         "--agents", choices=("allow", "deny"), help="whether agents may see and control it"
     )
+    parser.add_argument(
+        "--overview",
+        nargs="?",
+        const="",
+        metavar="FILE",
+        help="see all computers and phones in one view, or save a PNG overview to FILE",
+    )
     parser.add_argument("--mcp", action="store_true", help="serve agents that speak MCP")
     # Apart from the options, so that a text to type may look like one.
     options, words = agents.split(sys.argv[1:])
@@ -242,6 +278,17 @@ def main() -> None:
         from farview import mcp
 
         mcp.serve(sys.stdin, sys.stdout)
+        return
+    if arguments.overview is not None:
+        if arguments.computer or arguments.pair or arguments.agents or words:
+            raise FarviewError(
+                "Use --overview by itself to open the window, or with a PNG file: "
+                "farview --overview screen.png"
+            )
+        if arguments.overview:
+            agents.save_overview(Path(arguments.overview))
+        else:
+            open_overview_window(arguments.fullscreen)
         return
     if not arguments.computer:
         if arguments.pair:

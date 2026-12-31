@@ -347,7 +347,7 @@ class McpTest(AgentCase):
         tools = {each["name"]: each for each in self.ask("tools/list")["result"]["tools"]}
         self.assertEqual(
             set(tools),
-            {"list_computers", "look", "click", "move", "drag", "scroll", "type_text"}
+            {"list_computers", "overview", "look", "click", "move", "drag", "scroll", "type_text"}
             | {"press_keys", "read_clipboard", "write_clipboard", "wait"},
         )
         for tool in tools.values():
