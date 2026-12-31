@@ -1,11 +1,19 @@
 __pycache__/
 
-# Private: never commit real machines, credentials or certificates
+# Private: never commit real machines, credentials, certificates or signed packages
 machines.json
+allowed.json
 .env*
 *.pem
 *.key
 *.crt
+*.p12
+*.jks
+*.keystore
+*.mobileprovision
+*.remmina
+*.apk
+*.aab
 
 # Downloaded and built dependencies of the mobile apps
 mobile/.build/
