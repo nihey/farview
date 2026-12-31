@@ -23,12 +23,12 @@ from typing import Callable
 from .agents import allowed
 from .imaging import decode_png_rgb, encode_png_rows, encode_ppm, fit_inside, png_size
 from .machines import (
+    MACHINES,
     MAX_FPS,
     PROJECT,
     FarviewError,
     find_machine,
     is_phone,
-    is_reachable,
     load_machines,
     monitor_of,
 )
@@ -877,19 +877,37 @@ class OverviewWindow:
         elif proto == "ios":
             self._ios_tile_worker(idx, machine)
 
+    def _wait_for_config_change(self, previous_mtime: float) -> float:
+        """Waits without retrying a refused login until machines.json is edited."""
+        while not self.stop_event.is_set():
+            try:
+                current = MACHINES.stat().st_mtime
+            except OSError:
+                current = previous_mtime
+            if current != previous_mtime:
+                return current
+            self.stop_event.wait(2.0)
+        return previous_mtime
+
     def _vnc_tile_worker(self, idx: int, machine: dict) -> None:
         session: VncSession | None = None
         last_box: tuple[int, int] | None = None
         rendered = False
+        backoff = 5.0
         while not self.stop_event.is_set():
             started = time.monotonic()
             try:
                 if session is None or not session.is_open:
                     if session is not None:
                         session.close()
-                    session = VncSession(machine)
+                    try:
+                        current = find_machine(machine["id"])
+                    except FarviewError:
+                        current = machine
+                    session = VncSession(current)
                     self._add_closer(session.close)
                     rendered = False
+                    backoff = 5.0
                 changed = session.update()
                 box = self._tile_box(idx)
                 if session.has_frame and (changed or not rendered or box != last_box):
@@ -902,8 +920,19 @@ class OverviewWindow:
                     session.close()
                     session = None
                     rendered = False
-                self._update_tile(idx, False, text=str(error))
-                self.stop_event.wait(5.0)
+                message = str(error)
+                self._update_tile(idx, False, text=message)
+                if "refused the user name or password" in message:
+                    # Do not hammer VNC with a bad password (macOS locks out repeated failures).
+                    try:
+                        mtime = MACHINES.stat().st_mtime
+                    except OSError:
+                        mtime = 0.0
+                    self._wait_for_config_change(mtime)
+                    backoff = 5.0
+                else:
+                    self.stop_event.wait(backoff)
+                    backoff = min(60.0, backoff * 2.0)
                 continue
             gap = (1.0 / max(0.1, self.tile_target_fps[idx])) - (time.monotonic() - started)
             if gap > 0:
@@ -929,15 +958,21 @@ class OverviewWindow:
         screen: Screen | None = None
         last_painted = -1.0
         last_box: tuple[int, int] | None = None
+        backoff = 5.0
         while not self.stop_event.is_set():
             started = time.monotonic()
             try:
                 if screen is None or not screen.is_open:
                     if screen is not None:
                         screen.close()
-                    screen = Screen(monitor_of(machine, monitor), fingerprint)
+                    try:
+                        current = find_machine(machine["id"])
+                    except FarviewError:
+                        current = machine
+                    screen = Screen(monitor_of(current, monitor), fingerprint)
                     self._add_closer(screen.close)
                     last_painted = -1.0
+                    backoff = 5.0
                 box = self._tile_box(idx)
                 painted = screen.session.painted_at
                 if painted != last_painted or box != last_box:
@@ -950,8 +985,18 @@ class OverviewWindow:
                     screen.close()
                     screen = None
                     last_painted = -1.0
-                self._update_tile(idx, False, text=str(error))
-                self.stop_event.wait(5.0)
+                message = str(error)
+                self._update_tile(idx, False, text=message)
+                if "refused the user name or the password" in message:
+                    try:
+                        mtime = MACHINES.stat().st_mtime
+                    except OSError:
+                        mtime = 0.0
+                    self._wait_for_config_change(mtime)
+                    backoff = 5.0
+                else:
+                    self.stop_event.wait(backoff)
+                    backoff = min(60.0, backoff * 2.0)
                 continue
             gap = (1.0 / max(0.1, self.tile_target_fps[idx])) - (time.monotonic() - started)
             if gap > 0:

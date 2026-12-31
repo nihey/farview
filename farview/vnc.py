@@ -136,7 +136,13 @@ class VncSession:
 
         self.sock = sock
         try:
-            banner = _recv_exact(sock, 12)
+            try:
+                banner = _recv_exact(sock, 12)
+            except EOFError:
+                raise FarviewError(
+                    f"{self.machine['name']} closed the connection at once "
+                    "(macOS temporarily locks out repeated failed logins; wait ~2 minutes)."
+                ) from None
             if not banner.startswith(b"RFB "):
                 raise FarviewError(f"{self.machine['name']} did not speak VNC.")
             sock.sendall(b"RFB 003.008\n")
