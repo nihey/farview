@@ -27,7 +27,8 @@ source="$(find "$project/mobile/.build/sources" -maxdepth 1 -name 'freerdp-*' | 
 #   pointer: on X11, visitors would have no mouse pointer.
 #   last-picture: on a busy computer, the last change on the screen could stay invisible.
 #   lost-keys: typing could lose the first letters after someone used the computer's own keyboard.
-for bug in pointer last-picture lost-keys; do
+#   pause-suppressed: pause Mutter's PipeWire capture while every client suppresses output.
+for bug in pointer last-picture lost-keys pause-suppressed; do
   fix="$project/hosts/screen-server-$bug.patch"
   patch --reverse --dry-run --force --silent -d "$source" -p1 < "$fix" > /dev/null ||
     patch --forward --silent -d "$source" -p1 < "$fix"

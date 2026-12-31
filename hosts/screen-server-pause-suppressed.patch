@@ -1,0 +1,122 @@
+--- a/server/shadow/Mutter/mutter_shadow.c
++++ b/server/shadow/Mutter/mutter_shadow.c
+@@ -1455,6 +1455,9 @@
+ {
+ 	WINPR_ASSERT(mutter);
+ 
++	if (mutter->videoPaused)
++		return;
++
+ 	const UINT64 now = GetTickCount64();
+ 	if (mutter->pausing)
+ 	{
+@@ -1613,6 +1616,7 @@
+ 	                                    "Capture", PW_KEY_MEDIA_ROLE, "Screen", nullptr));
+ 	if (!mutter->stream)
+ 		return FALSE;
++	mutter->videoPaused = FALSE;
+ 	pw_stream_add_listener(mutter->stream, &mutter->streamListener, &mutter_stream_events, mutter);
+ 
+ 	uint8_t podBuffer[1024] = WINPR_C_ARRAY_INIT;
+@@ -2431,10 +2435,83 @@
+ /* the subsystem                                                             */
+ /* ------------------------------------------------------------------------ */
+ 
++/* Subsystem thread: pause Mutter's PipeWire screencast while every connected client suppresses
++ * output, and resume it (which makes Mutter send a fresh whole frame) as soon as any client
++ * watches. Returns TRUE when the stream was just resumed from a pause. */
++static BOOL mutter_video_follow_clients(mutterShadowSubsystem* mutter)
++{
++	WINPR_ASSERT(mutter);
++
++	if (!mutter->stream || !mutter->loop || (mutter->width == 0))
++		return FALSE;
++
++	rdpShadowServer* server = mutter->common.server;
++	if (!server || !server->clients)
++		return FALSE;
++
++	BOOL allSuppressed = FALSE;
++	ArrayList_Lock(server->clients);
++	const size_t count = ArrayList_Count(server->clients);
++	if (count > 0)
++	{
++		allSuppressed = TRUE;
++		for (size_t i = 0; i < count; i++)
++		{
++			const rdpShadowClient* client =
++			    (const rdpShadowClient*)ArrayList_GetItem(server->clients, i);
++			if (client && !client->suppressOutput)
++			{
++				allSuppressed = FALSE;
++				break;
++			}
++		}
++	}
++	ArrayList_Unlock(server->clients);
++
++	if (allSuppressed)
++	{
++		if (!mutter->videoPaused)
++		{
++			mutter->askAt = 0;
++			mutter->pausing = FALSE;
++			mutter->asked = FALSE;
++			pw_loop_enter(mutter->loop);
++			const int rc = pw_stream_set_active(mutter->stream, false);
++			pw_loop_leave(mutter->loop);
++			if (rc >= 0)
++			{
++				mutter->videoPaused = TRUE;
++				WLog_DBG(TAG, "video: paused while all clients suppress output");
++			}
++		}
++		return FALSE;
++	}
++
++	if (mutter->videoPaused)
++	{
++		mutter->videoPaused = FALSE;
++		mutter->fullPaint = TRUE;
++		pw_loop_enter(mutter->loop);
++		const int rc = pw_stream_set_active(mutter->stream, true);
++		pw_loop_leave(mutter->loop);
++		if (rc >= 0)
++		{
++			WLog_DBG(TAG, "video: resumed for watching client");
++			return TRUE;
++		}
++	}
++	return FALSE;
++}
++
+ static void mutter_shadow_refresh(mutterShadowSubsystem* mutter)
+ {
+ 	WINPR_ASSERT(mutter);
+ 
++	/* Pause Mutter's capture when every client suppressed output; when resuming, wait for the
++	 * fresh frame Mutter sends instead of pushing the stale surface from before the pause. */
++	if (mutter_video_follow_clients(mutter) || mutter->videoPaused)
++		return;
++
+ 	/* the next frame goes out whole; Mutter sends one when asked for nothing
+ 	 * else only once something changes, so ask the clients' surface again */
+ 	mutter->fullPaint = TRUE;
+@@ -3235,6 +3312,7 @@
+ 			/* reset before reading the count: a change after this sets it again */
+ 			(void)ResetEvent(mutter->clientsEvent);
+ 			mutter_audio_follow_clients(mutter);
++			(void)mutter_video_follow_clients(mutter);
+ 		}
+ 
+ 		pw_loop_enter(mutter->loop);
+--- a/server/shadow/Mutter/mutter_shadow.h
++++ b/server/shadow/Mutter/mutter_shadow.h
+@@ -97,6 +97,7 @@
+ 	BOOL haveFormat;
+ 	BOOL started;
+ 	BOOL fullPaint;
++	BOOL videoPaused; /* PipeWire stream paused while all clients suppress output */
+ 
+ 	/* asking for the picture again (mutter_ask_again): when to, 0 for not; the pause it takes;
+ 	 * and whether the next frame is the answer */
