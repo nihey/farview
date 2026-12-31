@@ -134,7 +134,7 @@ def encode_png(rgb: bytes, width: int, height: int) -> bytes:
     return encode_png_rows(bytes(rows), width, height)
 
 
-def encode_png_rows(rows: bytes, width: int, height: int) -> bytes:
+def encode_png_rows(rows: bytes, width: int, height: int, level: int = 6) -> bytes:
     """Encodes already-filtered PNG scanlines into an 8-bit RGB PNG."""
 
     def chunk(kind: bytes, body: bytes) -> bytes:
@@ -142,7 +142,9 @@ def encode_png_rows(rows: bytes, width: int, height: int) -> bytes:
         return struct.pack(">I", len(body)) + kind + body + struct.pack(">I", check)
 
     header = struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0)
-    image = chunk(b"IHDR", header) + chunk(b"IDAT", zlib.compress(rows, 6)) + chunk(b"IEND", b"")
+    image = (
+        chunk(b"IHDR", header) + chunk(b"IDAT", zlib.compress(rows, level)) + chunk(b"IEND", b"")
+    )
     return PNG_SIGNATURE + image
 
 

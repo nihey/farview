@@ -39,6 +39,7 @@ from farview.imaging import (  # noqa: E402
 )
 from farview.viewer import (  # noqa: E402
     FpsMeter,
+    _rdp_frame,
     _read_ppm_frame,
     default_fps_for,
     format_fps,
@@ -688,6 +689,24 @@ class ImagingAndPpmTest(unittest.TestCase):
         self.assertEqual(step_fps(2.0, -1), 1.0)
         self.assertEqual(default_fps_for({"protocol": "android", "fps": 12}, False), 12.0)
         self.assertEqual(default_fps_for({"protocol": "android", "fps": 12}, False, 5.0), 5.0)
+
+    def test_rdp_frame_preserves_png_filtered_rows(self) -> None:
+        class FakeSession:
+            size = (40, 20)
+
+            def picture(self, _x: int, _y: int, _w: int, _h: int, tw: int, th: int) -> bytes:
+                # Filter type 1 (Sub): first pixel is RED, remaining pixels on the row are 0 (same as left).
+                row = bytes([1, *RED]) + bytes((tw - 1) * 3)
+                return row * th
+
+        class FakeScreen:
+            session = FakeSession()
+
+        png_bytes = _rdp_frame(FakeScreen(), 20, 10)
+        pic = Picture(png_bytes)
+        self.assertEqual(pic.size, (20, 10))
+        self.assertEqual(pic.at(0, 0), RED)
+        self.assertEqual(pic.at(19, 9), RED)
 
 
 if __name__ == "__main__":

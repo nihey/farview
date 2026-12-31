@@ -21,7 +21,7 @@ import time
 from typing import Callable
 
 from .agents import allowed
-from .imaging import decode_png_rgb, encode_ppm, fit_inside, png_size
+from .imaging import decode_png_rgb, encode_png_rows, encode_ppm, fit_inside, png_size
 from .machines import (
     MAX_FPS,
     PROJECT,
@@ -197,19 +197,12 @@ def _terminate(process: subprocess.Popen | None) -> None:
         process.wait()
 
 
-def _rdp_ppm(screen: Screen, max_w: int, max_h: int) -> bytes:
-    """Reads the current RDP framebuffer directly into a scaled P6 PPM without waiting."""
+def _rdp_frame(screen: Screen, max_w: int, max_h: int) -> bytes:
+    """Reads the current RDP framebuffer into a scaled PNG (fv_picture returns PNG-filtered rows)."""
     real_w, real_h = screen.session.size
     tw, th = fit_inside(real_w, real_h, max_w, max_h)
     rows = screen.session.picture(0, 0, real_w, real_h, tw, th)
-    stride = tw * 3
-    rgb = bytearray(tw * th * 3)
-    mv = memoryview(rows)
-    for y in range(th):
-        src = y * (stride + 1) + 1
-        dst = y * stride
-        rgb[dst : dst + stride] = mv[src : src + stride]
-    return encode_ppm(bytes(rgb), tw, th)
+    return encode_png_rows(rows, tw, th, level=1)
 
 
 class PhoneWindow:
@@ -886,8 +879,8 @@ class OverviewWindow:
                     screen = Screen(monitor_of(machine, monitor), fingerprint)
                     self._add_closer(screen.close)
                 box_w, box_h = self._tile_box(idx)
-                ppm = _rdp_ppm(screen, box_w, box_h)
-                self._update_tile(idx, True, ppm=ppm)
+                frame = _rdp_frame(screen, box_w, box_h)
+                self._update_tile(idx, True, ppm=frame)
             except FarviewError as error:
                 if screen is not None:
                     screen.close()
