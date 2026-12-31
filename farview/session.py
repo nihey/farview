@@ -85,6 +85,8 @@ def load_library() -> ctypes.CDLL:
     library.fv_key.argtypes = [c_void_p, c_int, c_bool]
     library.fv_type.argtypes = [c_void_p, c_char_p]
     library.fv_copy.argtypes = [c_void_p, c_char_p]
+    if hasattr(library, "fv_suppress"):
+        library.fv_suppress.argtypes = [c_void_p, c_bool]
     library.fv_idle.argtypes = [c_void_p]
     library.fv_idle.restype = c_bool
     library.fv_keyboard.restype = c_char_p
@@ -111,6 +113,9 @@ class Session:
         self.size = (0, 0)
         self.pixels = bytearray()
         self.painted_at = 0.0  # when the picture last changed, other than by a text cursor
+        self._paint_seq = 0
+        self._want_frame = False
+        self._suppressed = False
         self.blinking: tuple[int, int, int, int] | None = None  # the small changes since then
         self.copied: list[str] = []
         self.end: int | None = None
@@ -130,7 +135,9 @@ class Session:
             keyboard.encode() if keyboard else None,
             *size,
         )
-        self.handle = self.library.fv_open(config, self.callbacks, None)
+        self.handle = None
+        with self.changed:
+            self.handle = self.library.fv_open(config, self.callbacks, None)
 
     def _on_certificate(self, _user: object, fingerprint: bytes) -> bool:
         return self.trust(fingerprint.decode())
@@ -143,12 +150,15 @@ class Session:
 
     def _on_paint(self, _user: object, x: int, y: int, width: int, height: int) -> None:
         with self.changed:
+            self._paint_seq += 1
             stride = self.size[0] * 4
             pixels = (ctypes.c_char * len(self.pixels)).from_buffer(self.pixels)
             area = Area()
             place = (x, y, width, height)
             updated = self.library.fv_update(self.handle, pixels, stride, *place, area)
             if self.painted_at and (updated == 0 or self._is_blinking(area)):
+                if self._want_frame:
+                    self.changed.notify_all()
                 return
             self.painted_at = time.monotonic()
             self.changed.notify_all()
@@ -217,6 +227,32 @@ class Session:
             if self.library.fv_picture(address, stride, width, height, rows, to_width, to_height):
                 raise FarviewError("There is not enough memory for the picture.")
         return rows.raw
+
+    def suppress(self, suppress: bool) -> None:
+        """Asks the computer to pause or resume sending screen updates."""
+        if self.handle and self.end is None and hasattr(self.library, "fv_suppress"):
+            if self._suppressed != suppress:
+                self._suppressed = suppress
+                self.library.fv_suppress(self.handle, suppress)
+
+    def sample_frame(self, timeout: float = 0.6) -> bool:
+        """Briefly resumes updates to receive one fresh frame, then pauses them again."""
+        if not self.handle or self.end is not None or not hasattr(self.library, "fv_suppress"):
+            return False
+        with self.changed:
+            before = self._paint_seq
+            self._want_frame = True
+        self.suppress(False)
+        try:
+            with self.changed:
+                self.changed.wait_for(
+                    lambda: self._paint_seq > before or self.end is not None, timeout
+                )
+                return self._paint_seq > before
+        finally:
+            with self.changed:
+                self._want_frame = False
+            self.suppress(True)
 
     def close(self) -> None:
         if self.handle:

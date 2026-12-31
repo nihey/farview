@@ -181,4 +181,8 @@ int fv_type(fv_session *s, const char *text) {
 
 void fv_copy(fv_session *s, const char *text) { sending(s), note("copy %s", text); }
 
+void fv_suppress(fv_session *s, bool suppress) {
+  if (!suppress) s->call.painted(s->user, 0, 0, WIDTH, HEIGHT);
+}
+
 const char *fv_keyboard(int index) { return index == 0 ? "us" : NULL; }

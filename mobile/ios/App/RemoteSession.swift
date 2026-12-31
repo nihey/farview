@@ -150,6 +150,11 @@ final class RemoteSession: Keys {
         withHandle { fv_copy($0, text) }
     }
 
+    /// Asks the computer to pause or resume sending screen updates.
+    func suppress(_ suppress: Bool) {
+        withHandle { fv_suppress($0, suppress) }
+    }
+
     @discardableResult
     private func withHandle<T>(_ action: (OpaquePointer) -> T) -> T? {
         lock.withLock { handle.map(action) }

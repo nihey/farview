@@ -1,7 +1,7 @@
 import Foundation
 
 let maxFps = 60.0
-let defaultOverviewFps = 2.0
+let defaultOverviewFps = 0.5
 let fpsSteps: [Double] = [0.5, 1.0, 2.0, 5.0, 10.0, 15.0, 30.0, 60.0]
 
 func isValidFps(_ value: Double) -> Bool {

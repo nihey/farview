@@ -68,6 +68,12 @@ class RemoteSession(private val listener: Listener) : RemoteKeyboard.Keys {
         if (handle != 0L) nativeCopy(handle, text.encodeToByteArray())
     }
 
+    /** Asks the computer to pause or resume sending screen updates. */
+    @Synchronized
+    fun suppress(suppress: Boolean) {
+        if (handle != 0L) nativeSuppress(handle, suppress)
+    }
+
     @Keep
     private fun onCertificate(fingerprint: ByteArray) = listener.certificate(fingerprint.decodeToString())
 
@@ -99,6 +105,7 @@ class RemoteSession(private val listener: Listener) : RemoteKeyboard.Keys {
     private external fun nativeKey(handle: Long, scancode: Int, down: Boolean)
     private external fun nativeType(handle: Long, text: ByteArray): Int
     private external fun nativeCopy(handle: Long, text: ByteArray)
+    private external fun nativeSuppress(handle: Long, suppress: Boolean)
 
     private companion object {
         // Only for a computer without a screen of its own.

@@ -124,9 +124,39 @@ private fun OverviewTile(
         onDispose { session?.close() }
     }
     LaunchedEffect(session) {
+        var suppressed = false
         while (session != null) {
             session.refreshFps()
-            delay(600L)
+            if (session.state == State.Live) {
+                val fps = targetFps
+                if (fps < 5.0) {
+                    val started = android.os.SystemClock.elapsedRealtime()
+                    val before = session.paintCount
+                    if (suppressed) {
+                        session.suppress(false)
+                        var waited = 0L
+                        while (session.paintCount == before && waited < 600L && session.state == State.Live) {
+                            delay(30L)
+                            waited += 30L
+                        }
+                    }
+                    session.suppress(true)
+                    suppressed = true
+                    session.refreshFps()
+                    val elapsed = android.os.SystemClock.elapsedRealtime() - started
+                    val gap = (1000.0 / fps.coerceAtLeast(0.1)).toLong() - elapsed
+                    delay(gap.coerceAtLeast(150L))
+                } else {
+                    if (suppressed) {
+                        session.suppress(false)
+                        suppressed = false
+                    }
+                    delay(600L)
+                }
+            } else {
+                suppressed = false
+                delay(400L)
+            }
         }
     }
 

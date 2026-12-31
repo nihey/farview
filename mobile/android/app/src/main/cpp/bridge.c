@@ -203,3 +203,11 @@ JNIEXPORT void JNICALL Java_org_nihey_farview_RemoteSession_nativeCopy(JNIEnv *e
   fv_copy(session_of(handle), text);
   free(text);
 }
+
+JNIEXPORT void JNICALL Java_org_nihey_farview_RemoteSession_nativeSuppress(JNIEnv *env,
+                                                                          jobject owner,
+                                                                          jlong handle,
+                                                                          jboolean suppress) {
+  (void)env, (void)owner;
+  fv_suppress(session_of(handle), suppress);
+}

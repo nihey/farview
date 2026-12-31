@@ -139,19 +139,58 @@ private struct OverviewTile: View {
         }
         .onDisappear { session.close() }
         .task {
+            var suppressed = false
             while !Task.isCancelled {
                 let now = CACurrentMediaTime()
-                if case .live(let picture) = session.state,
-                    pacer.shouldDraw(now: now, targetFps: targetFps),
-                    let next = picture.ifChanged()
-                {
-                    image = next
-                    liveFps = fpsMeter.tick(now: now)
+                if case .live(let picture) = session.state {
+                    if targetFps < 5.0 {
+                        var next: CGImage?
+                        if suppressed {
+                            session.remote.suppress(false)
+                            var waited = 0
+                            while next == nil && waited < 600 && !Task.isCancelled {
+                                next = picture.ifChanged()
+                                if next == nil {
+                                    try? await Task.sleep(for: .milliseconds(30))
+                                    waited += 30
+                                }
+                            }
+                        } else {
+                            next = picture.ifChanged()
+                        }
+                        session.remote.suppress(true)
+                        suppressed = true
+                        let done = CACurrentMediaTime()
+                        if let next {
+                            image = next
+                            liveFps = fpsMeter.tick(now: done)
+                        } else {
+                            liveFps = fpsMeter.fps(now: done)
+                        }
+                        let elapsedMs = Int((done - now) * 1000.0)
+                        let gapMs = max(150, Int(1000.0 / max(0.1, targetFps)) - elapsedMs)
+                        try? await Task.sleep(for: .milliseconds(gapMs))
+                    } else {
+                        if suppressed {
+                            session.remote.suppress(false)
+                            suppressed = false
+                        }
+                        if pacer.shouldDraw(now: now, targetFps: targetFps),
+                            let next = picture.ifChanged()
+                        {
+                            image = next
+                            liveFps = fpsMeter.tick(now: now)
+                        } else {
+                            liveFps = fpsMeter.fps(now: now)
+                        }
+                        let sleepMs = max(16, Int(1000.0 / max(1.0, targetFps * 2.0)))
+                        try? await Task.sleep(for: .milliseconds(sleepMs))
+                    }
                 } else {
+                    suppressed = false
                     liveFps = fpsMeter.fps(now: now)
+                    try? await Task.sleep(for: .milliseconds(400))
                 }
-                let sleepMs = max(16, Int(1000.0 / max(1.0, targetFps * 2.0)))
-                try? await Task.sleep(for: .milliseconds(sleepMs))
             }
         }
     }

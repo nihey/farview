@@ -31,6 +31,9 @@ SEC_ARD = 30
 ENC_RAW = 0
 ENC_ZLIB = 6
 
+# Remember which VNC security type worked for (host, port) so reconnects skip failed retries.
+_PREFERRED_AUTH: dict[tuple[str, int], int] = {}
+
 
 def _load_crypto() -> ctypes.CDLL:
     for candidate in (
@@ -125,7 +128,7 @@ class VncSession:
     def is_open(self) -> bool:
         return self.sock is not None
 
-    def _connect(self) -> None:
+    def _open_and_list_types(self) -> tuple[socket.socket, list[int]]:
         try:
             sock = socket.create_connection(
                 (self.machine["host"], port_of(self.machine)), CONNECT_TIMEOUT_SECONDS
@@ -136,31 +139,72 @@ class VncSession:
 
         self.sock = sock
         try:
-            try:
-                banner = _recv_exact(sock, 12)
-            except EOFError:
-                raise FarviewError(
-                    f"{self.machine['name']} closed the connection at once "
-                    "(macOS temporarily locks out repeated failed logins; wait ~2 minutes)."
-                ) from None
-            if not banner.startswith(b"RFB "):
-                raise FarviewError(f"{self.machine['name']} did not speak VNC.")
-            sock.sendall(b"RFB 003.008\n")
+            banner = _recv_exact(sock, 12)
+        except EOFError:
+            self.close()
+            raise FarviewError(
+                f"{self.machine['name']} closed the connection at once "
+                "(macOS temporarily locks out repeated failed logins; wait ~2 minutes)."
+            ) from None
+        if not banner.startswith(b"RFB "):
+            self.close()
+            raise FarviewError(f"{self.machine['name']} did not speak VNC.")
+        sock.sendall(b"RFB 003.008\n")
 
-            count = _recv_exact(sock, 1)[0]
-            if count == 0:
-                raise FarviewError(f"{self.machine['name']} refused the VNC connection.")
-            types = list(_recv_exact(sock, count))
+        count = _recv_exact(sock, 1)[0]
+        if count == 0:
+            self.close()
+            raise FarviewError(f"{self.machine['name']} refused the VNC connection.")
+        return sock, list(_recv_exact(sock, count))
 
-            if SEC_ARD in types:
-                self._auth_ard(sock)
-            elif SEC_VNC in types:
-                self._auth_vnc(sock)
-            elif SEC_NONE in types:
-                sock.sendall(bytes([SEC_NONE]))
-                self._check_auth_result(sock)
-            else:
+    def _auth_candidates(self, types: list[int]) -> list[int]:
+        key = (self.machine["host"], port_of(self.machine))
+        preferred = _PREFERRED_AUTH.get(key)
+        order: list[int] = []
+        if preferred in types:
+            order.append(preferred)
+        if SEC_ARD in types and self.machine.get("username") and SEC_ARD not in order:
+            order.append(SEC_ARD)
+        if SEC_VNC in types and SEC_VNC not in order:
+            order.append(SEC_VNC)
+        if SEC_NONE in types and SEC_NONE not in order:
+            order.append(SEC_NONE)
+        return order
+
+    def _authenticate(self, sock: socket.socket, auth_type: int) -> bool:
+        if auth_type == SEC_ARD:
+            return self._auth_ard(sock)
+        if auth_type == SEC_VNC:
+            return self._auth_vnc(sock)
+        if auth_type == SEC_NONE:
+            sock.sendall(bytes([SEC_NONE]))
+            return self._check_auth_result(sock)
+        return False
+
+    def _connect(self) -> None:
+        key = (self.machine["host"], port_of(self.machine))
+        try:
+            sock, types = self._open_and_list_types()
+            candidates = self._auth_candidates(types)
+            if not candidates:
                 raise FarviewError(f"{self.machine['name']} requires an unsupported VNC login.")
+
+            authed = False
+            for idx, auth_type in enumerate(candidates):
+                if idx > 0:
+                    self.close()
+                    sock, types = self._open_and_list_types()
+                    if auth_type not in types:
+                        continue
+                if self._authenticate(sock, auth_type):
+                    _PREFERRED_AUTH[key] = auth_type
+                    authed = True
+                    break
+            if not authed:
+                _PREFERRED_AUTH.pop(key, None)
+                raise FarviewError(
+                    f"{self.machine['name']} refused the user name or password in machines.json."
+                )
 
             # ClientInit: shared = 1 so existing viewers (e.g. Remmina) are not disconnected.
             sock.sendall(b"\x01")
@@ -187,7 +231,7 @@ class VncSession:
             self.close()
             raise FarviewError(f"The VNC connection to {self.machine['name']} was lost.") from None
 
-    def _auth_ard(self, sock: socket.socket) -> None:
+    def _auth_ard(self, sock: socket.socket) -> bool:
         sock.sendall(bytes([SEC_ARD]))
         generator, key_len = struct.unpack(">HH", _recv_exact(sock, 4))
         prime = int.from_bytes(_recv_exact(sock, key_len), "big")
@@ -199,22 +243,19 @@ class VncSession:
         plaintext = _pad64(self.machine["username"]) + _pad64(self.machine["password"])
         encrypted = _ecb_encrypt("aes", aes_key, plaintext)
         sock.sendall(encrypted + client_pub)
-        self._check_auth_result(sock)
+        return self._check_auth_result(sock)
 
-    def _auth_vnc(self, sock: socket.socket) -> None:
+    def _auth_vnc(self, sock: socket.socket) -> bool:
         sock.sendall(bytes([SEC_VNC]))
         challenge = _recv_exact(sock, 16)
         raw_key = self.machine["password"].encode("latin-1", "ignore")[:8].ljust(8, b"\x00")
         rev_key = bytes(int(f"{b:08b}"[::-1], 2) for b in raw_key)
         sock.sendall(_ecb_encrypt("des", rev_key, challenge))
-        self._check_auth_result(sock)
+        return self._check_auth_result(sock)
 
-    def _check_auth_result(self, sock: socket.socket) -> None:
+    def _check_auth_result(self, sock: socket.socket) -> bool:
         result = struct.unpack(">I", _recv_exact(sock, 4))[0]
-        if result != 0:
-            raise FarviewError(
-                f"{self.machine['name']} refused the user name or password in machines.json."
-            )
+        return result == 0
 
     def update(self) -> bool:
         """Requests one framebuffer update and applies it. Returns True when pixels changed."""

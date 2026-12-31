@@ -38,6 +38,8 @@ class LiveSession(
     var liveFps: Double by mutableDoubleStateOf(0.0)
         private set
     @Volatile var targetFps: Double? = computer.fps
+    @Volatile var paintCount: Int = 0
+        private set
     var repaint: () -> Unit = {}
 
     val remote = RemoteSession(this)
@@ -57,6 +59,10 @@ class LiveSession(
 
     fun refreshFps() {
         liveFps = synchronized(meterLock) { fpsMeter.fps(SystemClock.elapsedRealtime()) }
+    }
+
+    fun suppress(suppress: Boolean) {
+        remote.suppress(suppress)
     }
 
     fun answer(trusted: Boolean) {
@@ -85,6 +91,7 @@ class LiveSession(
 
     override fun picture(bitmap: Bitmap) {
         val now = SystemClock.elapsedRealtime()
+        paintCount++
         val measured = synchronized(meterLock) {
             framePacer.shouldDraw(now, null)
             fpsMeter.tick(now)
@@ -97,6 +104,7 @@ class LiveSession(
 
     override fun painted() {
         val now = SystemClock.elapsedRealtime()
+        paintCount++
         val measured = synchronized(meterLock) {
             if (!framePacer.shouldDraw(now, targetFps)) return
             fpsMeter.tick(now)

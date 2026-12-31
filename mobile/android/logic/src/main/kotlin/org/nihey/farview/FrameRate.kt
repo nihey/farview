@@ -3,7 +3,7 @@ package org.nihey.farview
 import kotlin.math.roundToInt
 
 const val MAX_FPS = 60.0
-const val DEFAULT_OVERVIEW_FPS = 2.0
+const val DEFAULT_OVERVIEW_FPS = 0.5
 val FPS_STEPS = listOf(0.5, 1.0, 2.0, 5.0, 10.0, 15.0, 30.0, 60.0)
 
 fun isValidFps(value: Double): Boolean = value.isFinite() && value > 0.0 && value <= MAX_FPS

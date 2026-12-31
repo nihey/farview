@@ -42,7 +42,7 @@
 #define ACCENT_GAP_MS 150 /* before an accented letter that follows another key */
 enum { GAP_ACCENT = 1, GAP_ACCENTED_TEXT = 2 };
 
-typedef enum { EVENT_POINTER, EVENT_KEY, EVENT_GAP, EVENT_CLIPBOARD } event_kind;
+typedef enum { EVENT_POINTER, EVENT_KEY, EVENT_GAP, EVENT_CLIPBOARD, EVENT_SUPPRESS } event_kind;
 
 typedef struct {
   event_kind kind;
@@ -416,6 +416,8 @@ static bool send_event(fv_session *session, const event *e) {
       return true;
     case EVENT_CLIPBOARD:
       return offer_clipboard(session) == CHANNEL_RC_OK;
+    case EVENT_SUPPRESS:
+      return !session->rdp->gdi || gdi_send_suppress_output(session->rdp->gdi, e->flags != 0);
   }
   return false;
 }
@@ -688,6 +690,11 @@ void fv_copy(fv_session *session, const char *text) {
   session->clipboard = copy;
   LeaveCriticalSection(&session->lock);
   event e = {EVENT_CLIPBOARD, 0, 0, 0};
+  push(session, &e, 1);
+}
+
+void fv_suppress(fv_session *session, bool suppress) {
+  event e = {EVENT_SUPPRESS, suppress ? 1 : 0, 0, 0};
   push(session, &e, 1);
 }
 

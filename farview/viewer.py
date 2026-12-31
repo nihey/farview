@@ -962,6 +962,7 @@ class OverviewWindow:
         while not self.stop_event.is_set():
             started = time.monotonic()
             try:
+                just_opened = False
                 if screen is None or not screen.is_open:
                     if screen is not None:
                         screen.close()
@@ -973,6 +974,15 @@ class OverviewWindow:
                     self._add_closer(screen.close)
                     last_painted = -1.0
                     backoff = 5.0
+                    just_opened = True
+                target = self.tile_target_fps[idx]
+                if target < 5.0:
+                    if just_opened:
+                        screen.session.suppress(True)
+                    else:
+                        screen.session.sample_frame(timeout=0.6)
+                else:
+                    screen.session.suppress(False)
                 box = self._tile_box(idx)
                 painted = screen.session.painted_at
                 if painted != last_painted or box != last_box:
