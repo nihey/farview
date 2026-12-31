@@ -46,6 +46,7 @@ from .phones import (
 )
 from .screen import Screen
 from .session import library_path
+from .vnc import VncSession
 
 BG = "#121418"
 CARD_BG = "#1c1f26"
@@ -724,31 +725,30 @@ class OverviewWindow:
             fps_var = self.tk.StringVar(value=self._tile_badge(idx, machine["protocol"]))
             self.tile_fps_vars[idx] = fps_var
 
-            if machine["protocol"] != "vnc":
-                self.tk.Button(
-                    hdr,
-                    text="+",
-                    bg=CARD_BG,
-                    fg=FG,
-                    activebackground=BORDER,
-                    activeforeground=FG,
-                    relief="flat",
-                    padx=4,
-                    pady=0,
-                    command=lambda i=idx, p=machine["protocol"]: self._adjust_tile_fps(i, p, 1),
-                ).pack(side="right", padx=(1, 4), pady=2)
-                self.tk.Button(
-                    hdr,
-                    text="-",
-                    bg=CARD_BG,
-                    fg=FG,
-                    activebackground=BORDER,
-                    activeforeground=FG,
-                    relief="flat",
-                    padx=4,
-                    pady=0,
-                    command=lambda i=idx, p=machine["protocol"]: self._adjust_tile_fps(i, p, -1),
-                ).pack(side="right", padx=1, pady=2)
+            self.tk.Button(
+                hdr,
+                text="+",
+                bg=CARD_BG,
+                fg=FG,
+                activebackground=BORDER,
+                activeforeground=FG,
+                relief="flat",
+                padx=4,
+                pady=0,
+                command=lambda i=idx, p=machine["protocol"]: self._adjust_tile_fps(i, p, 1),
+            ).pack(side="right", padx=(1, 4), pady=2)
+            self.tk.Button(
+                hdr,
+                text="-",
+                bg=CARD_BG,
+                fg=FG,
+                activebackground=BORDER,
+                activeforeground=FG,
+                relief="flat",
+                padx=4,
+                pady=0,
+                command=lambda i=idx, p=machine["protocol"]: self._adjust_tile_fps(i, p, -1),
+            ).pack(side="right", padx=1, pady=2)
 
             badge = self.tk.Label(hdr, textvariable=fps_var, bg=HEADER_BG, fg=MUTED, padx=6)
             badge.pack(side="right")
@@ -768,8 +768,6 @@ class OverviewWindow:
             ).start()
 
     def _tile_badge(self, idx: int, protocol: str) -> str:
-        if protocol == "vnc":
-            return "VNC"
         actual = format_fps(self.tile_meters[idx].fps())
         target = format_target_fps(self.tile_target_fps[idx])
         return f"{protocol.upper()} · {actual} / {target}"
@@ -837,22 +835,41 @@ class OverviewWindow:
     def _tile_worker(self, idx: int, machine: dict, monitor: int) -> None:
         proto = machine["protocol"]
         if proto == "vnc":
-            while not self.stop_event.is_set():
-                ready = is_reachable(machine)
-                self._update_tile(
-                    idx,
-                    ready,
-                    text="ready (VNC — click to open)" if ready else "not answering",
-                )
-                self.stop_event.wait(5.0)
-            return
-
-        if proto == "rdp":
+            self._vnc_tile_worker(idx, machine)
+        elif proto == "rdp":
             self._rdp_tile_worker(idx, machine, monitor)
         elif proto == "android":
             self._android_tile_worker(idx, machine)
         elif proto == "ios":
             self._ios_tile_worker(idx, machine)
+
+    def _vnc_tile_worker(self, idx: int, machine: dict) -> None:
+        session: VncSession | None = None
+        while not self.stop_event.is_set():
+            started = time.monotonic()
+            try:
+                if session is None or not session.is_open:
+                    if session is not None:
+                        session.close()
+                    session = VncSession(machine)
+                    self._add_closer(session.close)
+                session.update()
+                if session.has_frame:
+                    box_w, box_h = self._tile_box(idx)
+                    frame = session.frame_png(box_w, box_h)
+                    self._update_tile(idx, True, ppm=frame)
+            except FarviewError as error:
+                if session is not None:
+                    session.close()
+                    session = None
+                self._update_tile(idx, False, text=str(error))
+                self.stop_event.wait(5.0)
+                continue
+            gap = (1.0 / max(0.1, self.tile_target_fps[idx])) - (time.monotonic() - started)
+            if gap > 0:
+                self.stop_event.wait(gap)
+        if session is not None:
+            session.close()
 
     def _rdp_tile_worker(self, idx: int, machine: dict, monitor: int) -> None:
         fingerprint = self.allowed_map.get(machine["id"])
