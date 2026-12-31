@@ -46,5 +46,13 @@ class PairingTest {
         assertNull(readPairing(code.replace("\"monitors\":3", "\"monitors\":0")))
         assertNull(readPairing(code.replace("\"monitors\":3", "\"monitors\":2147483647")))
         assertNull(readPairing(code.replace("3389", "65534")), "the third monitor has no port")
+        assertNull(readPairing(code.replace("\"monitors\":3", "\"monitors\":3,\"fps\":0")))
+        assertNull(readPairing(code.replace("\"monitors\":3", "\"monitors\":3,\"fps\":99")))
+    }
+
+    @Test
+    fun `reads optional fps`() {
+        val withFps = readPairing(code.replace("\"monitors\":3", "\"monitors\":3,\"fps\":15"))
+        assertEquals(15.0, withFps?.fps)
     }
 }

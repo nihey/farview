@@ -9,6 +9,10 @@
     <string name="open_settings">Open settings</string>
 
     <string name="computers">Computers</string>
+    <string name="overview">Overview</string>
+    <string name="overview_title">Overview</string>
+    <string name="overview_tap_hint">Tap a screen to open it</string>
+    <string name="verify_certificate">Tap to verify certificate</string>
     <string name="no_computers">No computers yet</string>
     <string name="no_computers_text">On a computer with farview, run “farview --pair” with the computer’s name, and scan the code it shows.</string>
     <string name="scan">Scan code</string>
@@ -28,6 +32,9 @@
     <string name="password">Password</string>
     <string name="password_kept">Leave empty to keep the saved one</string>
     <string name="keyboard_layout">Keyboard layout of the computer</string>
+    <string name="target_fps">Target FPS</string>
+    <string name="target_fps_help">Leave empty for Auto, or enter 0.1 to 60.</string>
+    <string name="fps_target_label">Target: %s fps</string>
     <string name="save">Save</string>
     <string name="remove">Remove</string>
     <string name="remove_title">Remove %s?</string>

@@ -1,3 +1,4 @@
+import QuartzCore
 import SwiftUI
 import UniformTypeIdentifiers
 
@@ -8,15 +9,32 @@ struct WatchScreen: View {
     let accepted: (_ fingerprint: String) -> Void
     let edit: () -> Void
     let close: () -> Void
+    var initialMonitor: Int = 1
     @State private var attempt = 0
-    @State private var monitor = 1
+    @State private var monitor: Int
     @State private var direct = false
+    @State private var targetFps: Double?
+
+    init(
+        computer: Computer, password: String?, accepted: @escaping (_ fingerprint: String) -> Void,
+        edit: @escaping () -> Void, close: @escaping () -> Void, initialMonitor: Int = 1
+    ) {
+        self.computer = computer
+        self.password = password
+        self.accepted = accepted
+        self.edit = edit
+        self.close = close
+        self.initialMonitor = initialMonitor
+        _monitor = State(initialValue: min(max(1, initialMonitor), computer.monitors))
+        _targetFps = State(initialValue: computer.fps)
+    }
 
     var body: some View {
         if let password {
             Attempt(
                 computer: computer.showing(monitor: monitor), password: password, accepted: accepted,
-                direct: $direct, nextMonitor: computer.monitors > 1 ? computer.monitor(after: monitor) : nil,
+                direct: $direct, targetFps: $targetFps,
+                nextMonitor: computer.monitors > 1 ? computer.monitor(after: monitor) : nil,
                 show: { monitor = $0 }, tryAgain: { attempt += 1 }, edit: edit, close: close
             )
             .id([attempt, monitor])
@@ -32,6 +50,7 @@ private struct Attempt: View {
     private let computer: Computer
     private let password: String
     @Binding private var direct: Bool
+    @Binding private var targetFps: Double?
     private let nextMonitor: Int?
     private let show: (_ monitor: Int) -> Void
     private let tryAgain: () -> Void
@@ -41,12 +60,14 @@ private struct Attempt: View {
 
     init(
         computer: Computer, password: String, accepted: @escaping (_ fingerprint: String) -> Void,
-        direct: Binding<Bool>, nextMonitor: Int?, show: @escaping (_ monitor: Int) -> Void,
-        tryAgain: @escaping () -> Void, edit: @escaping () -> Void, close: @escaping () -> Void
+        direct: Binding<Bool>, targetFps: Binding<Double?>, nextMonitor: Int?,
+        show: @escaping (_ monitor: Int) -> Void, tryAgain: @escaping () -> Void,
+        edit: @escaping () -> Void, close: @escaping () -> Void
     ) {
         self.computer = computer
         self.password = password
         _direct = direct
+        _targetFps = targetFps
         self.nextMonitor = nextMonitor
         self.show = show
         self.tryAgain = tryAgain
@@ -78,8 +99,8 @@ private struct Attempt: View {
             }
         case .live(let picture):
             LiveScreen(
-                remote: session.remote, picture: picture, direct: $direct, nextMonitor: nextMonitor,
-                show: show, close: close)
+                remote: session.remote, picture: picture, direct: $direct, targetFps: $targetFps,
+                nextMonitor: nextMonitor, show: show, close: close)
         case .ended(let end):
             EndedText(
                 text: text(for: end), tryAgain: tryAgain,
@@ -178,21 +199,27 @@ private struct LiveScreen: View {
     let remote: RemoteSession
     let picture: Picture
     @Binding var direct: Bool
+    @Binding var targetFps: Double?
     let nextMonitor: Int?
     let show: (_ monitor: Int) -> Void
     let close: () -> Void
     @State private var keyboard: RemoteKeyboard
     @State private var typing = false
+    @State private var tuningFps = false
+    @State private var liveFps = 0.0
+    @State private var fpsMeter = FpsMeter()
     @State private var closing = false
     @State private var missing = 0
 
     init(
-        remote: RemoteSession, picture: Picture, direct: Binding<Bool>, nextMonitor: Int?,
+        remote: RemoteSession, picture: Picture, direct: Binding<Bool>,
+        targetFps: Binding<Double?>, nextMonitor: Int?,
         show: @escaping (_ monitor: Int) -> Void, close: @escaping () -> Void
     ) {
         self.remote = remote
         self.picture = picture
         _direct = direct
+        _targetFps = targetFps
         self.nextMonitor = nextMonitor
         self.show = show
         self.close = close
@@ -201,10 +228,16 @@ private struct LiveScreen: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            Screen(remote: remote, picture: picture, direct: direct)
-                .background { Typing(active: $typing, typed: type, tapped: { keyboard.tap($0) }) }
-                .overlay(alignment: .bottom) { if missing > 0 { notice } }
+            Screen(
+                remote: remote, picture: picture, direct: direct, targetFps: targetFps,
+                onFrame: { liveFps = fpsMeter.tick(now: CACurrentMediaTime()) }
+            )
+            .background { Typing(active: $typing, typed: type, tapped: { keyboard.tap($0) }) }
+            .overlay(alignment: .bottom) { if missing > 0 { notice } }
             if typing { KeyRow(keyboard: $keyboard) }
+            if tuningFps {
+                FpsRow(liveFps: liveFps, targetFps: $targetFps)
+            }
             buttons
         }
         .background(Color.page.ignoresSafeArea())
@@ -213,12 +246,25 @@ private struct LiveScreen: View {
         .defersSystemGestures(on: .all)
         .onAppear { UIApplication.shared.isIdleTimerDisabled = true }
         .onDisappear { UIApplication.shared.isIdleTimerDisabled = false }
+        .task {
+            while !Task.isCancelled {
+                liveFps = fpsMeter.fps(now: CACurrentMediaTime())
+                try? await Task.sleep(for: .milliseconds(500))
+            }
+        }
         .alert("Close the connection?", isPresented: $closing) {
             Button("Close", action: close)
             Button("Stay", role: .cancel) {}
         } message: {
             Text("The computer stays on, with everything open.")
         }
+    }
+
+    private var fpsLabel: String {
+        if let targetFps {
+            return "\(formatFps(liveFps)) / \(formatTargetFps(targetFps))"
+        }
+        return formatFps(liveFps)
     }
 
     private var buttons: some View {
@@ -229,6 +275,7 @@ private struct LiveScreen: View {
             if let nextMonitor {
                 Button("Monitor \(nextMonitor)") { show(nextMonitor) }.frame(maxWidth: .infinity)
             }
+            Button(fpsLabel) { tuningFps.toggle() }.frame(maxWidth: .infinity)
             // The system's own button, which needs no permission each time.
             PasteButton(payloadType: String.self) { texts in
                 guard let text = texts.first else { return }
@@ -262,6 +309,30 @@ private struct LiveScreen: View {
                 try? await Task.sleep(for: .seconds(4))
                 missing = 0
             }
+    }
+}
+
+private struct FpsRow: View {
+    let liveFps: Double
+    @Binding var targetFps: Double?
+
+    var body: some View {
+        HStack {
+            Text(formatFps(liveFps))
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+            Spacer()
+            HStack(spacing: 8) {
+                Button("−") { targetFps = stepWatchFps(targetFps, delta: -1) }
+                    .padding(.horizontal, 8)
+                Text("Target: \(formatTargetFps(targetFps)) fps")
+                    .font(.subheadline)
+                Button("+") { targetFps = stepWatchFps(targetFps, delta: 1) }
+                    .padding(.horizontal, 8)
+            }
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 6)
     }
 }
 

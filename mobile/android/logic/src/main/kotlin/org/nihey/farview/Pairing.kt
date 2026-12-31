@@ -20,6 +20,8 @@ data class Pairing(
     val monitors: Int = 1,
     /** The SHA-256 fingerprint of its certificate, so the first connection is safe too. */
     val certificate: String? = null,
+    /** Optional target frames per second (0 < fps <= 60). */
+    val fps: Double? = null,
     @SerialName("farview") private val version: Int = PAIRING_VERSION,
 ) {
     init {
@@ -27,6 +29,7 @@ data class Pairing(
         require(hosts.isNotEmpty() && hosts.none { it.isBlank() })
         require(port in 1..65535 && monitors in 1..65536 - port)
         require(certificate == null || FINGERPRINT.matches(certificate))
+        require(fps == null || isValidFps(fps))
     }
 }
 

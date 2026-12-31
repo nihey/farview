@@ -51,6 +51,13 @@ final class PairingTests: XCTestCase {
         XCTAssertNil(replaced(#""monitors":3"#, #""monitors":0"#))
         XCTAssertNil(replaced(#""monitors":3"#, #""monitors":2147483647"#))
         XCTAssertNil(replaced("3389", "65534"), "the third monitor has no port")
+        XCTAssertNil(replaced(#""monitors":3"#, #""monitors":3,"fps":0"#))
+        XCTAssertNil(replaced(#""monitors":3"#, #""monitors":3,"fps":99"#))
+    }
+
+    func testReadsOptionalFps() throws {
+        let pairing = try XCTUnwrap(replaced(#""monitors":3"#, #""monitors":3,"fps":15"#))
+        XCTAssertEqual(pairing.fps, 15.0)
     }
 
     func testBecomesAComputer() throws {

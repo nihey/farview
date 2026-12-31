@@ -80,9 +80,9 @@ An earlier version was a web page with a gateway (`guacd`). It was removed on 20
 their tests.
 
     {"farview":1,"name":"Office","hosts":["192.0.2.7","100.64.0.10"],"port":3389,
-     "username":"farview","password":"...","keyboard":"br","monitors":2,"certificate":"ab:cd:..."}
+     "username":"farview","password":"...","keyboard":"br","monitors":2,"fps":15,"certificate":"ab:cd:..."}
 
-`port`, `keyboard`, `monitors` and `certificate` (SHA-256) are optional. Monitor N is at
+`port`, `keyboard`, `monitors`, `fps` and `certificate` (SHA-256) are optional. Monitor N is at
 `port + N - 1`. The app tries every host and uses the first that answers. Scanning a computer it
 already has, by host and port, updates it.
 

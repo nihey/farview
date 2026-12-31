@@ -1,14 +1,15 @@
-"""Live desktop windows for USB phones and for overseeing all computers and phones at once.
+"""Live desktop windows for phones and for overseeing all computers and phones at once.
 
 Uses Python's built-in tkinter (Tk 8.6+ supports PNG and PPM directly) so no extra GUI packages
 are needed. Invoked detached by bin/farview as:
-    python3 -m farview.viewer phone <id> [--fullscreen]
-    python3 -m farview.viewer overview [--fullscreen]
+    python3 -m farview.viewer phone <id> [--fullscreen] [--fps RATE]
+    python3 -m farview.viewer overview [--fullscreen] [--fps RATE]
 """
 
 from __future__ import annotations
 
 import argparse
+import collections
 import math
 import queue
 import shutil
@@ -17,12 +18,12 @@ import subprocess
 import sys
 import threading
 import time
-from pathlib import Path
 from typing import Callable
 
 from .agents import allowed
 from .imaging import decode_png_rgb, encode_ppm, fit_inside, png_size
 from .machines import (
+    MAX_FPS,
     PROJECT,
     FarviewError,
     find_machine,
@@ -54,7 +55,74 @@ FG = "#eef1f7"
 MUTED = "#9aa4b8"
 GREEN = "#4ad280"
 AMBER = "#e8ae44"
-ACCENT = "#3b82f6"
+
+FPS_STEPS = (0.5, 1.0, 2.0, 5.0, 10.0, 15.0, 30.0, 60.0)
+DEFAULT_PHONE_FPS = {"android": 30.0, "ios": 2.0}
+DEFAULT_OVERVIEW_FPS = {"rdp": 2.0, "android": 2.0, "ios": 1.5}
+
+
+class FpsMeter:
+    """Rolling frames-per-second counter over a sliding time window."""
+
+    def __init__(self, window: float = 4.0) -> None:
+        self.window = window
+        self.stamps: collections.deque[float] = collections.deque()
+
+    def tick(self, now: float | None = None) -> float:
+        t = time.monotonic() if now is None else now
+        self.stamps.append(t)
+        self._prune(t)
+        return self.fps(t)
+
+    def _prune(self, now: float) -> None:
+        cutoff = now - self.window
+        while len(self.stamps) > 1 and self.stamps[0] < cutoff:
+            self.stamps.popleft()
+
+    def fps(self, now: float | None = None) -> float:
+        t = time.monotonic() if now is None else now
+        self._prune(t)
+        if len(self.stamps) < 2:
+            return 0.0
+        span = max(0.001, t - self.stamps[0])
+        return (len(self.stamps) - 1) / span
+
+
+def format_fps(value: float) -> str:
+    if value <= 0.05:
+        return "0 fps"
+    if value < 10:
+        return f"{value:.1f} fps"
+    return f"{value:.0f} fps"
+
+
+def format_target_fps(value: float) -> str:
+    if value == int(value):
+        return f"{int(value)}"
+    return f"{value:.1f}"
+
+
+def step_fps(current: float, delta: int) -> float:
+    """Moves current target FPS up (delta > 0) or down (delta < 0) through FPS_STEPS."""
+    if delta > 0:
+        for step in FPS_STEPS:
+            if step > current + 1e-6:
+                return step
+        return FPS_STEPS[-1]
+    for step in reversed(FPS_STEPS):
+        if step < current - 1e-6:
+            return step
+    return FPS_STEPS[0]
+
+
+def default_fps_for(machine: dict, overview: bool, override: float | None = None) -> float:
+    if override is not None:
+        return max(0.1, min(MAX_FPS, float(override)))
+    configured = machine.get("fps")
+    if configured is not None:
+        return max(0.1, min(MAX_FPS, float(configured)))
+    table = DEFAULT_OVERVIEW_FPS if overview else DEFAULT_PHONE_FPS
+    return table.get(machine["protocol"], 2.0)
 
 
 def _require_tk():
@@ -129,14 +197,31 @@ def _terminate(process: subprocess.Popen | None) -> None:
         process.wait()
 
 
-class PhoneWindow:
-    """Live window for one USB-connected Android (interactive) or iOS (view-only) phone."""
+def _rdp_ppm(screen: Screen, max_w: int, max_h: int) -> bytes:
+    """Reads the current RDP framebuffer directly into a scaled P6 PPM without waiting."""
+    real_w, real_h = screen.session.size
+    tw, th = fit_inside(real_w, real_h, max_w, max_h)
+    rows = screen.session.picture(0, 0, real_w, real_h, tw, th)
+    stride = tw * 3
+    rgb = bytearray(tw * th * 3)
+    mv = memoryview(rows)
+    for y in range(th):
+        src = y * (stride + 1) + 1
+        dst = y * stride
+        rgb[dst : dst + stride] = mv[src : src + stride]
+    return encode_ppm(bytes(rgb), tw, th)
 
-    def __init__(self, machine: dict, fullscreen: bool = False) -> None:
+
+class PhoneWindow:
+    """Live window for one Android (interactive) or iOS (view-only) phone."""
+
+    def __init__(self, machine: dict, fullscreen: bool = False, fps: float | None = None) -> None:
         self.tk = _require_tk()
         self.machine = machine
         self.is_android = machine["protocol"] == "android"
         self.serial = identify_phone(machine)
+        self.target_fps = default_fps_for(machine, overview=False, override=fps)
+        self.fps_meter = FpsMeter(window=3.0)
         self.stop_event = threading.Event()
         self.processes: list[subprocess.Popen] = []
         self.proc_lock = threading.Lock()
@@ -150,6 +235,7 @@ class PhoneWindow:
         self.photo = None
         self.press_pos: tuple[int, int] | None = None
         self.input_queue: queue.Queue = queue.Queue()
+        self.error_text = ""
 
         self.root = self.tk.Tk()
         self.root.title(machine["name"])
@@ -167,12 +253,11 @@ class PhoneWindow:
 
         bar = self.tk.Frame(self.root, bg=HEADER_BG, height=34)
         bar.pack(fill="x", side="bottom")
-        self.status_var = self.tk.StringVar(
-            value="Android · click, drag or type" if self.is_android else "iPhone · view only"
-        )
+        self.status_var = self.tk.StringVar(value=self._status_text())
         self.tk.Label(bar, textvariable=self.status_var, bg=HEADER_BG, fg=MUTED, padx=10).pack(
             side="left"
         )
+
         if self.is_android:
             for caption, code in (("Recents", 187), ("Home", 3), ("Back", 4)):
                 btn = self.tk.Button(
@@ -187,7 +272,7 @@ class PhoneWindow:
                     pady=2,
                     command=lambda c=code: self._queue_adb(["shell", "input", "keyevent", str(c)]),
                 )
-                btn.pack(side="right", padx=4, pady=4)
+                btn.pack(side="right", padx=3, pady=4)
 
             self.label.bind("<ButtonPress-1>", self._on_press)
             self.label.bind("<ButtonRelease-1>", self._on_release)
@@ -198,7 +283,49 @@ class PhoneWindow:
             self.root.bind("<Key>", self._on_key)
             threading.Thread(target=self._input_worker, daemon=True).start()
 
+        # Live target FPS controls
+        fps_box = self.tk.Frame(bar, bg=HEADER_BG)
+        fps_box.pack(side="right", padx=6, pady=4)
+        self.tk.Button(
+            fps_box,
+            text="-",
+            bg=CARD_BG,
+            fg=FG,
+            activebackground=BORDER,
+            activeforeground=FG,
+            relief="flat",
+            padx=5,
+            pady=1,
+            command=lambda: self._adjust_fps(-1),
+        ).pack(side="left")
+        self.target_var = self.tk.StringVar(value=f"{format_target_fps(self.target_fps)} fps")
+        self.tk.Label(fps_box, textvariable=self.target_var, bg=HEADER_BG, fg=FG, padx=4).pack(
+            side="left"
+        )
+        self.tk.Button(
+            fps_box,
+            text="+",
+            bg=CARD_BG,
+            fg=FG,
+            activebackground=BORDER,
+            activeforeground=FG,
+            relief="flat",
+            padx=5,
+            pady=1,
+            command=lambda: self._adjust_fps(1),
+        ).pack(side="left")
+
         threading.Thread(target=self._video_worker, daemon=True).start()
+
+    def _status_text(self) -> str:
+        if self.error_text:
+            return self.error_text
+        kind = "Android" if self.is_android else "iPhone (view only)"
+        return f"{kind} · {format_fps(self.fps_meter.fps())}"
+
+    def _adjust_fps(self, delta: int) -> None:
+        self.target_fps = step_fps(self.target_fps, delta)
+        self.target_var.set(f"{format_target_fps(self.target_fps)} fps")
 
     def _toggle_fullscreen(self) -> None:
         current = bool(self.root.attributes("-fullscreen"))
@@ -222,6 +349,8 @@ class PhoneWindow:
         return w, h
 
     def _publish(self, image_bytes: bytes, shown_w: int, shown_h: int) -> None:
+        self.error_text = ""
+        self.fps_meter.tick()
         with self.frame_lock:
             self.latest_frame = (image_bytes, shown_w, shown_h)
             if self.frame_scheduled:
@@ -244,10 +373,12 @@ class PhoneWindow:
             self.photo = photo
             self.shown_size = (w, h)
             self.label.configure(image=photo, text="")
+            self.status_var.set(self._status_text())
         except Exception:
             pass
 
     def _set_status(self, message: str) -> None:
+        self.error_text = message
         try:
             self.root.after(0, lambda: self.status_var.set(message))
         except Exception:
@@ -278,11 +409,11 @@ class PhoneWindow:
         while not self.stop_event.is_set():
             box_w, box_h = self._target_box()
             tw, th = fit_inside(*self.real_size, box_w, box_h)
-            # Ensure even dimensions for some H.264/swscale paths.
             tw, th = max(2, tw & ~1), max(2, th & ~1)
             stream_proc = None
             dec_proc = None
             got_frame = False
+            last_published = 0.0
             try:
                 stream_proc = subprocess.Popen(
                     android_stream_argv(self.machine, self.serial),
@@ -328,6 +459,11 @@ class PhoneWindow:
                     if not frame:
                         break
                     got_frame = True
+                    now = time.monotonic()
+                    min_gap = 1.0 / max(0.1, self.target_fps)
+                    if now - last_published < min_gap * 0.9:
+                        continue
+                    last_published = now
                     ppm, fw, fh = frame
                     self._publish(ppm, fw, fh)
             except Exception:
@@ -340,12 +476,12 @@ class PhoneWindow:
                 if stream_proc:
                     self._untrack(stream_proc)
             if not got_frame and not self.stop_event.is_set():
-                # Fallback to screencap polling if screenrecord failed on this device.
                 self._poll_android_screenshots()
                 return
 
     def _poll_android_screenshots(self) -> None:
         while not self.stop_event.is_set():
+            started = time.monotonic()
             try:
                 raw = android_screenshot(self.machine, self.serial)
                 self.real_size = png_size(raw)
@@ -355,6 +491,10 @@ class PhoneWindow:
             except FarviewError as error:
                 self._set_status(str(error))
                 self.stop_event.wait(2.0)
+                continue
+            gap = (1.0 / max(0.1, self.target_fps)) - (time.monotonic() - started)
+            if gap > 0:
+                self.stop_event.wait(gap)
 
     def _run_ios_video(self) -> None:
         try:
@@ -363,6 +503,7 @@ class PhoneWindow:
             self._set_status(str(error))
             return
         while not self.stop_event.is_set() and self.ios and self.ios.is_open:
+            started = time.monotonic()
             try:
                 box_w, box_h = self._target_box()
                 png_bytes, orig = self.ios.snapshot(max_dim=max(box_w, box_h))
@@ -373,6 +514,10 @@ class PhoneWindow:
             except FarviewError as error:
                 self._set_status(str(error))
                 self.stop_event.wait(2.0)
+                continue
+            gap = (1.0 / max(0.1, self.target_fps)) - (time.monotonic() - started)
+            if gap > 0:
+                self.stop_event.wait(gap)
 
     def _map_point(self, event) -> tuple[int, int] | None:
         sw, sh = self.shown_size
@@ -498,13 +643,14 @@ class PhoneWindow:
 
     def _heartbeat(self) -> None:
         if not self.stop_event.is_set():
-            self.root.after(200, self._heartbeat)
+            self.status_var.set(self._status_text())
+            self.root.after(250, self._heartbeat)
 
 
 class OverviewWindow:
     """Single live overseeing window showing every configured computer (all monitors) and phone."""
 
-    def __init__(self, fullscreen: bool = False) -> None:
+    def __init__(self, fullscreen: bool = False, fps: float | None = None) -> None:
         self.tk = _require_tk()
         self.machines = load_machines()
         if not self.machines:
@@ -556,6 +702,9 @@ class OverviewWindow:
 
         self.photos: dict[int, object] = {}
         self.tile_widgets: dict[int, tuple] = {}
+        self.tile_meters: dict[int, FpsMeter] = {}
+        self.tile_target_fps: dict[int, float] = {}
+        self.tile_fps_vars: dict[int, object] = {}
         self.closers: list[Callable[[], None]] = []
         self.closers_lock = threading.Lock()
 
@@ -575,9 +724,40 @@ class OverviewWindow:
                 hdr, text=label_text, bg=HEADER_BG, fg=FG, font=("TkDefaultFont", 9, "bold")
             )
             title.pack(side="left")
-            badge = self.tk.Label(
-                hdr, text=machine["protocol"].upper(), bg=HEADER_BG, fg=MUTED, padx=8
-            )
+
+            self.tile_meters[idx] = FpsMeter(window=4.0)
+            target = default_fps_for(machine, overview=True, override=fps)
+            self.tile_target_fps[idx] = target
+            fps_var = self.tk.StringVar(value=self._tile_badge(idx, machine["protocol"]))
+            self.tile_fps_vars[idx] = fps_var
+
+            if machine["protocol"] != "vnc":
+                self.tk.Button(
+                    hdr,
+                    text="+",
+                    bg=CARD_BG,
+                    fg=FG,
+                    activebackground=BORDER,
+                    activeforeground=FG,
+                    relief="flat",
+                    padx=4,
+                    pady=0,
+                    command=lambda i=idx, p=machine["protocol"]: self._adjust_tile_fps(i, p, 1),
+                ).pack(side="right", padx=(1, 4), pady=2)
+                self.tk.Button(
+                    hdr,
+                    text="-",
+                    bg=CARD_BG,
+                    fg=FG,
+                    activebackground=BORDER,
+                    activeforeground=FG,
+                    relief="flat",
+                    padx=4,
+                    pady=0,
+                    command=lambda i=idx, p=machine["protocol"]: self._adjust_tile_fps(i, p, -1),
+                ).pack(side="right", padx=1, pady=2)
+
+            badge = self.tk.Label(hdr, textvariable=fps_var, bg=HEADER_BG, fg=MUTED, padx=6)
             badge.pack(side="right")
 
             body = self.tk.Label(
@@ -593,6 +773,17 @@ class OverviewWindow:
             threading.Thread(
                 target=self._tile_worker, args=(idx, machine, monitor), daemon=True
             ).start()
+
+    def _tile_badge(self, idx: int, protocol: str) -> str:
+        if protocol == "vnc":
+            return "VNC"
+        actual = format_fps(self.tile_meters[idx].fps())
+        target = format_target_fps(self.tile_target_fps[idx])
+        return f"{protocol.upper()} · {actual} / {target}"
+
+    def _adjust_tile_fps(self, idx: int, protocol: str, delta: int) -> None:
+        self.tile_target_fps[idx] = step_fps(self.tile_target_fps[idx], delta)
+        self.tile_fps_vars[idx].set(self._tile_badge(idx, protocol))
 
     def _toggle_fullscreen(self) -> None:
         current = bool(self.root.attributes("-fullscreen"))
@@ -622,6 +813,8 @@ class OverviewWindow:
     def _update_tile(self, idx: int, ok: bool, ppm: bytes | None = None, text: str = "") -> None:
         if self.stop_event.is_set():
             return
+        if ok and ppm:
+            self.tile_meters[idx].tick()
 
         def apply() -> None:
             if self.stop_event.is_set():
@@ -685,43 +878,117 @@ class OverviewWindow:
 
         screen: Screen | None = None
         while not self.stop_event.is_set():
+            started = time.monotonic()
             try:
                 if screen is None or not screen.is_open:
                     if screen is not None:
                         screen.close()
                     screen = Screen(monitor_of(machine, monitor), fingerprint)
                     self._add_closer(screen.close)
-                png_bytes, (w, h) = screen.look()
-                tw, th = fit_inside(w, h, *self._tile_box(idx))
-                rgb, rw, rh = decode_png_rgb(png_bytes, target=(tw, th))
-                self._update_tile(idx, True, ppm=encode_ppm(rgb, rw, rh))
-                self.stop_event.wait(1.0)
+                box_w, box_h = self._tile_box(idx)
+                ppm = _rdp_ppm(screen, box_w, box_h)
+                self._update_tile(idx, True, ppm=ppm)
             except FarviewError as error:
                 if screen is not None:
                     screen.close()
                     screen = None
                 self._update_tile(idx, False, text=str(error))
                 self.stop_event.wait(5.0)
+                continue
+            gap = (1.0 / max(0.1, self.tile_target_fps[idx])) - (time.monotonic() - started)
+            if gap > 0:
+                self.stop_event.wait(gap)
         if screen is not None:
             screen.close()
 
+    def _android_tile_stream(self, idx: int, machine: dict, serial: str, ffmpeg: str) -> None:
+        """Streams H.264 into an overview tile while its target FPS is above 2."""
+        box_w, box_h = self._tile_box(idx)
+        stream_proc = None
+        dec_proc = None
+        last_published = 0.0
+        try:
+            stream_proc = subprocess.Popen(
+                android_stream_argv(machine, serial),
+                stdout=subprocess.PIPE,
+                stderr=subprocess.DEVNULL,
+            )
+            dec_proc = subprocess.Popen(
+                [
+                    ffmpeg,
+                    "-hide_banner",
+                    "-loglevel",
+                    "error",
+                    "-probesize",
+                    "32",
+                    "-analyzeduration",
+                    "0",
+                    "-fflags",
+                    "nobuffer",
+                    "-flags",
+                    "low_delay",
+                    "-f",
+                    "h264",
+                    "-i",
+                    "-",
+                    "-vf",
+                    f"scale={max(2, box_w & ~1)}:{max(2, box_h & ~1)}:force_original_aspect_ratio=decrease",
+                    "-f",
+                    "image2pipe",
+                    "-vcodec",
+                    "ppm",
+                    "-",
+                ],
+                stdin=stream_proc.stdout,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.DEVNULL,
+            )
+            self._add_closer(lambda p=dec_proc: _terminate(p))
+            self._add_closer(lambda p=stream_proc: _terminate(p))
+            assert stream_proc.stdout and dec_proc.stdout
+            stream_proc.stdout.close()
+            while not self.stop_event.is_set() and self.tile_target_fps[idx] > 2.0:
+                frame = _read_ppm_frame(dec_proc.stdout)
+                if not frame:
+                    break
+                now = time.monotonic()
+                min_gap = 1.0 / max(0.1, self.tile_target_fps[idx])
+                if now - last_published < min_gap * 0.9:
+                    continue
+                last_published = now
+                self._update_tile(idx, True, ppm=frame[0])
+        except Exception:
+            pass
+        finally:
+            _terminate(dec_proc)
+            _terminate(stream_proc)
+
     def _android_tile_worker(self, idx: int, machine: dict) -> None:
+        ffmpeg = shutil.which("ffmpeg")
         while not self.stop_event.is_set():
+            started = time.monotonic()
             try:
                 serial = identify_phone(machine)
+                if self.tile_target_fps[idx] > 2.0 and ffmpeg:
+                    self._android_tile_stream(idx, machine, serial, ffmpeg)
+                    continue
                 raw = android_screenshot(machine, serial)
                 w, h = png_size(raw)
                 tw, th = fit_inside(w, h, *self._tile_box(idx))
                 rgb, rw, rh = decode_png_rgb(raw, target=(tw, th))
                 self._update_tile(idx, True, ppm=encode_ppm(rgb, rw, rh))
-                self.stop_event.wait(1.0)
             except FarviewError as error:
                 self._update_tile(idx, False, text=str(error))
                 self.stop_event.wait(4.0)
+                continue
+            gap = (1.0 / max(0.1, self.tile_target_fps[idx])) - (time.monotonic() - started)
+            if gap > 0:
+                self.stop_event.wait(gap)
 
     def _ios_tile_worker(self, idx: int, machine: dict) -> None:
         session: IosSession | None = None
         while not self.stop_event.is_set():
+            started = time.monotonic()
             try:
                 if session is None or not session.is_open:
                     if session is not None:
@@ -734,13 +1001,16 @@ class OverviewWindow:
                 tw, th = fit_inside(*orig, box_w, box_h)
                 rgb, rw, rh = decode_png_rgb(png_bytes, target=(tw, th))
                 self._update_tile(idx, True, ppm=encode_ppm(rgb, rw, rh))
-                self.stop_event.wait(0.6)
             except FarviewError as error:
                 if session is not None:
                     session.close()
                     session = None
                 self._update_tile(idx, False, text=str(error))
                 self.stop_event.wait(4.0)
+                continue
+            gap = (1.0 / max(0.1, self.tile_target_fps[idx])) - (time.monotonic() - started)
+            if gap > 0:
+                self.stop_event.wait(gap)
         if session is not None:
             session.close()
 
@@ -766,7 +1036,9 @@ class OverviewWindow:
 
     def _heartbeat(self) -> None:
         if not self.stop_event.is_set():
-            self.root.after(200, self._heartbeat)
+            for idx, (machine, _) in enumerate(self.targets):
+                self.tile_fps_vars[idx].set(self._tile_badge(idx, machine["protocol"]))
+            self.root.after(400, self._heartbeat)
 
 
 def main(argv: list[str] | None = None) -> None:
@@ -775,14 +1047,16 @@ def main(argv: list[str] | None = None) -> None:
     p_phone = sub.add_parser("phone")
     p_phone.add_argument("id")
     p_phone.add_argument("-f", "--fullscreen", action="store_true")
+    p_phone.add_argument("--fps", type=float, default=None)
     p_over = sub.add_parser("overview")
     p_over.add_argument("-f", "--fullscreen", action="store_true")
+    p_over.add_argument("--fps", type=float, default=None)
     args = parser.parse_args(argv)
 
     window = (
-        PhoneWindow(find_machine(args.id), fullscreen=args.fullscreen)
+        PhoneWindow(find_machine(args.id), fullscreen=args.fullscreen, fps=args.fps)
         if args.mode == "phone"
-        else OverviewWindow(fullscreen=args.fullscreen)
+        else OverviewWindow(fullscreen=args.fullscreen, fps=args.fps)
     )
     for sig in (signal.SIGTERM, signal.SIGINT):
         signal.signal(sig, lambda *_: window.root.after(0, window.close))

@@ -83,13 +83,18 @@ reach over SSH (with key-based login, so `ssh` does not prompt for a password):
 - **Android** (`"protocol": "android"`): enable USB debugging on the phone and install `adb` on the
   computer the phone is plugged into (`sudo apt install adb`). Works for live viewing, interactive
   clicking/swiping/typing in a window, and agent control.
+  - **Without USB (Wi-Fi / Tailscale):** either enable Wireless debugging on Android 11+ and run
+    `adb pair <ip>:<pair-port>` once, or plug in over USB once and run `adb tcpip 5555`. Then put
+    `"serial": "<phone-ip>:<port>"` in `machines.json` — `farview` runs `adb connect` automatically.
 - **iPhone** (`"protocol": "ios"`): trust the computer, turn on Developer Mode (Settings > Privacy &
   Security > Developer Mode), and have `usbmuxd` plus `pymobiledevice3` (e.g.
   `uv tool install pymobiledevice3` or `pipx install pymobiledevice3`, or `uvx` on PATH) on the
   computer the phone is plugged into. View-only, no root required on iOS 17.4+.
 
 Live phone windows and `farview --overview` use Python's `tkinter` (`sudo apt install python3-tk`)
-and `ffmpeg` (optional, recommended for smooth H.264 Android video and fast scaling).
+and `ffmpeg` (optional, recommended for smooth H.264 Android video and fast scaling). Each window
+shows live FPS per device and lets you tune target FPS with `-` / `+`, via `--fps`, or per device
+with `"fps"` in `machines.json`.
 
 ### 2. List them
 
@@ -105,7 +110,8 @@ chmod 600 machines.json
 | `protocol`             | `rdp` for GNOME, `vnc` for macOS, `android` or `ios` for a USB phone           |
 | `host`, `port`         | Address (for phones, optional SSH host when plugged into another computer)     |
 | `username`, `password` | Login for RDP/VNC (for phones, `username` is optional SSH user; no `password`) |
-| `serial`               | Optional, for USB phones when more than one is plugged in: adb serial or UDID  |
+| `serial`               | Optional, for phones: adb serial, Wi-Fi `ip:port` for wireless adb, or iOS UDID |
+| `fps`                  | Optional: target frames per second for phone and `--overview` windows (0.1–60)  |
 | `keyboard`             | Optional, for the phone app: the computer's layout, such as `us` or `br`       |
 | `monitors`             | Optional: how many `farview-share` shows. Each uses the port after the last    |
 
@@ -161,6 +167,8 @@ also type the details in.
   changes it. Tap to click, two fingers to scroll or zoom, long press for a right click, or long
   press and move to drag.
 - "Monitor 2" shows the next monitor of a computer that has more than one.
+- "Overview" shows all saved computers and monitors together in one live grid with live FPS and per-screen `-` / `+` FPS controls; tapping any screen opens it.
+- Live FPS is shown in the session bar too — tap it to tune target FPS (`-` / `+` / `Auto`), or set a default `Target FPS` when editing a computer (or via `"fps"` in `machines.json` when pairing).
 - The keyboard types letters with accents, and has Ctrl, Alt, Super, Tab, Esc and arrows.
 - The app opens with the phone's fingerprint, face or passcode, and locks again after a minute away.
 

@@ -13,10 +13,12 @@ struct Computer: Codable, Equatable, Identifiable {
     var monitors = 1
     /// The certificate the person accepted, if any yet.
     var certificate: String?
+    /// Optional target frames per second (nil means Auto / uncapped).
+    var fps: Double?
 }
 
 extension Computer {
-    /// Written out because computers saved by the first version lack the monitors.
+    /// Written out because computers saved by earlier versions may lack monitors or fps.
     init(from decoder: Decoder) throws {
         let values = try decoder.container(keyedBy: CodingKeys.self)
         self.init(
@@ -27,7 +29,8 @@ extension Computer {
             port: try values.decode(Int.self, forKey: .port),
             keyboard: try values.decode(String.self, forKey: .keyboard),
             monitors: try values.decodeIfPresent(Int.self, forKey: .monitors) ?? 1,
-            certificate: try values.decodeIfPresent(String.self, forKey: .certificate)
+            certificate: try values.decodeIfPresent(String.self, forKey: .certificate),
+            fps: try values.decodeIfPresent(Double.self, forKey: .fps)
         )
     }
 
@@ -53,7 +56,8 @@ extension Computer {
             port: pairing.port,
             keyboard: pairing.keyboard.flatMap { hasLayout($0) ? $0 : nil } ?? layoutFor(country: country),
             monitors: pairing.monitors,
-            certificate: pairing.certificate
+            certificate: pairing.certificate,
+            fps: pairing.fps ?? same?.fps
         )
     }
 }

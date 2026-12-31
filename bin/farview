@@ -15,6 +15,7 @@ import shutil
 import socket
 import subprocess
 import sys
+import tempfile
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -24,6 +25,7 @@ from farview import agents  # noqa: E402
 from farview.machines import (  # noqa: E402
     DATA,
     MACHINES,
+    PROJECT,
     FarviewError,
     certificate_of,
     find_machine,
@@ -99,26 +101,57 @@ def viewer_command(*arguments: str) -> list[str]:
     return [sys.executable, "-m", "farview.viewer", *arguments]
 
 
-def open_phone_window(machine: dict, fullscreen: bool) -> None:
+def viewer_env() -> dict[str, str]:
+    env = dict(os.environ)
+    existing = env.get("PYTHONPATH", "")
+    env["PYTHONPATH"] = f"{PROJECT}{os.pathsep}{existing}" if existing else str(PROJECT)
+    return env
+
+
+def start_viewer(command: list[str]) -> None:
+    with tempfile.TemporaryFile() as errors:
+        process = subprocess.Popen(
+            command,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=errors,
+            env=viewer_env(),
+            start_new_session=True,
+        )
+        try:
+            code = process.wait(timeout=0.4)
+        except subprocess.TimeoutExpired:
+            return
+        if code != 0:
+            errors.seek(0)
+            message = errors.read().decode(errors="replace").strip()
+            raise FarviewError(message.removeprefix("farview: ") or "The viewer stopped at once.")
+
+
+def open_phone_window(machine: dict, fullscreen: bool, fps: float | None = None) -> None:
     identify_phone(machine)
     command = viewer_command("phone", machine["id"])
     if fullscreen:
         command.append("--fullscreen")
-    start(command)
+    if fps is not None:
+        command += ["--fps", str(fps)]
+    start_viewer(command)
 
 
-def open_overview_window(fullscreen: bool) -> None:
+def open_overview_window(fullscreen: bool, fps: float | None = None) -> None:
     if not load_machines():
         raise FarviewError("There are no computers or phones in machines.json.")
     command = viewer_command("overview")
     if fullscreen:
         command.append("--fullscreen")
-    start(command)
+    if fps is not None:
+        command += ["--fps", str(fps)]
+    start_viewer(command)
 
 
-def open_window(machine: dict, fullscreen: bool) -> None:
+def open_window(machine: dict, fullscreen: bool, fps: float | None = None) -> None:
     if is_phone(machine):
-        open_phone_window(machine, fullscreen)
+        open_phone_window(machine, fullscreen, fps)
         return
     remmina = shutil.which("remmina")
     freerdp = next(filter(None, map(shutil.which, FREERDP_PROGRAMS)), None)
@@ -218,7 +251,7 @@ def show_pairing_code(machine: dict) -> None:
         "password": machine["password"],
         "certificate": certificate_of(machine),
     }
-    for optional in ("keyboard", "monitors"):
+    for optional in ("keyboard", "monitors", "fps"):
         if machine.get(optional):
             pairing[optional] = machine[optional]
     code = subprocess.run(
@@ -269,10 +302,18 @@ def main() -> None:
         metavar="FILE",
         help="see all computers and phones in one view, or save a PNG overview to FILE",
     )
+    parser.add_argument(
+        "--fps",
+        type=float,
+        help="target frames per second for phone and overview windows (0.1 to 60)",
+    )
     parser.add_argument("--mcp", action="store_true", help="serve agents that speak MCP")
     # Apart from the options, so that a text to type may look like one.
     options, words = agents.split(sys.argv[1:])
     arguments = parser.parse_args(options)
+
+    if arguments.fps is not None and not 0 < arguments.fps <= 60:
+        raise FarviewError("--fps must be a number between 0 and 60.")
 
     if arguments.mcp:
         from farview import mcp
@@ -288,7 +329,7 @@ def main() -> None:
         if arguments.overview:
             agents.save_overview(Path(arguments.overview))
         else:
-            open_overview_window(arguments.fullscreen)
+            open_overview_window(arguments.fullscreen, arguments.fps)
         return
     if not arguments.computer:
         if arguments.pair:
@@ -309,7 +350,7 @@ def main() -> None:
     elif words:
         agents.run(machine, arguments.monitor, words)
     else:
-        open_window(monitor_of(machine, arguments.monitor), arguments.fullscreen)
+        open_window(monitor_of(machine, arguments.monitor), arguments.fullscreen, arguments.fps)
 
 
 if __name__ == "__main__":

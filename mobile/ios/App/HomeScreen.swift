@@ -6,9 +6,10 @@ private let lookAgain = Duration.seconds(10)
 struct HomeScreen: View {
     private enum Place {
         case list
+        case overview
         case scan
         case edit(Computer?)
-        case watch(Computer.ID)
+        case watch(Computer.ID, monitor: Int)
     }
 
     @ObservedObject var computers: Computers
@@ -28,10 +29,19 @@ struct HomeScreen: View {
         case .list:
             ComputerList(
                 computers: computers.all, visible: visible,
-                open: { place = .watch($0.id) },
+                open: { place = .watch($0.id, monitor: 1) },
                 edit: { place = .edit($0) },
+                overview: { place = .overview },
                 scan: { place = .scan },
                 typeIn: { place = .edit(nil) })
+        case .overview:
+            if visible {
+                OverviewScreen(
+                    computers: computers.all,
+                    passwordOf: computers.password(of:),
+                    open: { computer, monitor in place = .watch(computer.id, monitor: monitor) },
+                    back: { place = .list })
+            }
         case .scan:
             ScanScreen(
                 visible: visible,
@@ -55,7 +65,7 @@ struct HomeScreen: View {
                     place = .list
                 },
                 back: { place = .list })
-        case .watch(let id):
+        case .watch(let id, let monitor):
             if visible, let computer = computers.all.first(where: { $0.id == id }) {
                 WatchScreen(
                     computer: computer, password: computers.password(of: computer),
@@ -65,7 +75,8 @@ struct HomeScreen: View {
                         computers.save(computer)
                     },
                     edit: { place = .edit(computer) },
-                    close: { place = .list })
+                    close: { place = .list },
+                    initialMonitor: monitor)
             }
         }
     }
@@ -76,6 +87,7 @@ private struct ComputerList: View {
     let visible: Bool
     let open: (Computer) -> Void
     let edit: (Computer) -> Void
+    let overview: () -> Void
     let scan: () -> Void
     let typeIn: () -> Void
     @State private var answers: [Computer.ID: Bool] = [:]
@@ -93,6 +105,13 @@ private struct ComputerList: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(Color.page.ignoresSafeArea())
             .navigationTitle("Computers")
+            .toolbar {
+                if !computers.isEmpty {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Button("Overview", action: overview)
+                    }
+                }
+            }
             .safeAreaInset(edge: .bottom) { buttons }
         }
         .task(id: Look(computers: computers, visible: visible)) {

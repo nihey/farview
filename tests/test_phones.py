@@ -37,7 +37,13 @@ from farview.imaging import (  # noqa: E402
     encode_png,
     encode_ppm,
 )
-from farview.viewer import _read_ppm_frame  # noqa: E402
+from farview.viewer import (  # noqa: E402
+    FpsMeter,
+    _read_ppm_frame,
+    default_fps_for,
+    format_fps,
+    step_fps,
+)
 
 ANDROID_SERIAL = "ANDROIDTEST01"
 IOS_UDID = "00008101-0000000000000001"
@@ -103,15 +109,28 @@ else:
 
 state = os.environ.get("FAKE_ADB_STATE", "device")
 actual = os.environ.get("FAKE_ADB_SERIAL", "ANDROIDTEST01")
+connected_file = pathlib.Path(os.environ["LOG"] + ".adb-connected")
+
+if args[:1] == ["connect"] and len(args) == 2:
+    if os.environ.get("FAKE_ADB_CONNECT_FAIL") == "1":
+        print(f"cannot connect to {args[1]}: Connection refused")
+        sys.exit(0)
+    connected_file.write_text(args[1])
+    print(f"connected to {args[1]}")
+    sys.exit(0)
 
 if args == ["devices"]:
     print("List of devices attached")
     if state != "none":
         print(f"{actual}\\t{state}")
+    if connected_file.exists():
+        print(f"{connected_file.read_text().strip()}\\tdevice")
     sys.exit(0)
 
 if args == ["exec-out", "screencap", "-p"]:
-    if state != "device" or (serial and serial != actual):
+    connected = connected_file.read_text().strip() if connected_file.exists() else ""
+    valid_serials = {s for s in (actual if state == "device" else "", connected) if s}
+    if not valid_serials or (serial and serial not in valid_serials):
         sys.exit(1)
     png_path = pathlib.Path(os.environ["FAKE_ANDROID_PNG"])
     sys.stdout.buffer.write(png_path.read_bytes())
@@ -368,14 +387,29 @@ class PhoneListingAndWindowTest(PhoneCase):
         self.write_machines({"id": "bad", "name": "Bad", "protocol": "ios", "port": 99999})
         self.assert_refused(self.farview(), '"port" must be a number')
 
-    def test_opens_phone_window_and_overview_window(self) -> None:
-        result = self.farview("android", "-f")
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.eventually_viewer("phone android --fullscreen")
+        self.write_machines({"id": "bad", "name": "Bad", "protocol": "android", "fps": 0})
+        self.assert_refused(self.farview(), '"fps" must be a number')
 
-        result = self.farview("--overview")
+        self.write_machines({"id": "bad", "name": "Bad", "protocol": "android", "fps": 120})
+        self.assert_refused(self.farview(), '"fps" must be a number')
+
+    def test_opens_phone_window_and_overview_window(self) -> None:
+        result = self.farview("android", "-f", "--fps", "15", cwd="/tmp")
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.eventually_viewer("overview")
+        self.eventually_viewer("phone android --fullscreen --fps 15.0")
+
+        result = self.farview("--overview", "--fps", "5", cwd="/tmp")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.eventually_viewer("overview --fps 5.0")
+
+        self.assert_refused(self.farview("--overview", "--fps", "0"), "--fps must be")
+
+    def test_reports_immediate_viewer_failure(self) -> None:
+        bad_viewer = self.dir / "bad-viewer"
+        bad_viewer.write_text("#!/bin/sh\necho 'farview: tkinter is not installed.' >&2\nexit 1\n")
+        bad_viewer.chmod(0o755)
+        self.environment["FARVIEW_VIEWER"] = str(bad_viewer)
+        self.assert_refused(self.farview("android"), "tkinter is not installed")
 
     def test_refuses_unauthorized_android_before_opening_window(self) -> None:
         self.environment["FAKE_ADB_STATE"] = "unauthorized"
@@ -579,6 +613,30 @@ class PhoneAgentTest(PhoneCase):
         png_bytes = base64.b64decode(overview["content"][1]["data"])
         self.assertGreater(Picture(png_bytes).size[0], 200)
 
+    def test_wireless_android_auto_connects_and_hides_address(self) -> None:
+        wifi_addr = "192.0.2.50:5555"
+        self.environment["FAKE_ADB_STATE"] = "none"
+        self.write_machines(
+            {"id": "wifi", "name": "Wi-Fi Android", "protocol": "android", "serial": wifi_addr}
+        )
+        listed = self.farview()
+        self.assertEqual(listed.returncode, 0, listed.stderr)
+        self.assertRegex(listed.stdout, r"wifi\s+Wi-Fi Android\s+ready")
+        self.assertIn(f"connect {wifi_addr}", self.logged("adb"))
+
+        self.allow("wifi")
+        out = self.dir / "wifi.png"
+        result = self.farview("wifi", "look", str(out))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertTrue(out.exists())
+
+        # Unreachable wireless device fails cleanly without leaking its IP.
+        (self.dir / "log.adb-connected").unlink(missing_ok=True)
+        self.environment["FAKE_ADB_CONNECT_FAIL"] = "1"
+        failed = self.farview("wifi", "look", str(out))
+        self.assertNotEqual(failed.returncode, 0)
+        self.assertNotIn("192.0.2.50", failed.stderr)
+
 
 class ImagingAndPpmTest(unittest.TestCase):
     def test_decodes_rgba_and_16bit_png_in_pure_python(self) -> None:
@@ -616,6 +674,20 @@ class ImagingAndPpmTest(unittest.TestCase):
         self.assertEqual(first[1:], (4, 3))
         self.assertEqual(second[1:], (2, 2))
         self.assertIsNone(_read_ppm_frame(stream))
+
+    def test_fps_meter_and_stepping(self) -> None:
+        meter = FpsMeter(window=4.0)
+        self.assertEqual(meter.fps(0.0), 0.0)
+        for i in range(5):
+            meter.tick(now=float(i))
+        self.assertAlmostEqual(meter.fps(4.0), 1.0, places=2)
+        self.assertEqual(format_fps(0.0), "0 fps")
+        self.assertEqual(format_fps(1.75), "1.8 fps")
+        self.assertEqual(format_fps(24.4), "24 fps")
+        self.assertEqual(step_fps(2.0, 1), 5.0)
+        self.assertEqual(step_fps(2.0, -1), 1.0)
+        self.assertEqual(default_fps_for({"protocol": "android", "fps": 12}, False), 12.0)
+        self.assertEqual(default_fps_for({"protocol": "android", "fps": 12}, False, 5.0), 5.0)
 
 
 if __name__ == "__main__":

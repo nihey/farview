@@ -71,6 +71,7 @@ fun ComputersScreen(
     visible: Boolean,
     open: (Computer) -> Unit,
     edit: (Computer) -> Unit,
+    overview: () -> Unit,
     scan: () -> Unit,
     typeIn: () -> Unit,
 ) = Surface(Modifier.fillMaxSize()) {
@@ -82,11 +83,19 @@ fun ComputersScreen(
         }
     }
     Column(Modifier.safeDrawingPadding().padding(horizontal = 20.dp)) {
-        Text(
-            stringResource(R.string.computers),
-            Modifier.padding(top = 28.dp, bottom = 20.dp),
-            style = MaterialTheme.typography.headlineLarge,
-        )
+        Row(
+            Modifier.fillMaxWidth().padding(top = 28.dp, bottom = 20.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                stringResource(R.string.computers),
+                style = MaterialTheme.typography.headlineLarge,
+            )
+            if (computers.isNotEmpty()) {
+                OutlinedButton(overview) { Text(stringResource(R.string.overview)) }
+            }
+        }
         if (computers.isEmpty()) {
             Column(Modifier.weight(1f)) {
                 Text(stringResource(R.string.no_computers), style = MaterialTheme.typography.titleLarge)

@@ -22,6 +22,7 @@ REQUIRED_FIELDS = ("id", "name", "protocol", "host", "username", "password")
 PHONE_REQUIRED_FIELDS = ("id", "name", "protocol")
 REACH_TIMEOUT_SECONDS = 3
 MOST_MONITORS = 4  # as many as farview-share offers
+MAX_FPS = 60.0
 
 
 def is_phone(machine: dict) -> bool:
@@ -64,6 +65,10 @@ def load_machines() -> list[dict]:
             raise FarviewError(f'{label}: "id" may only have lowercase letters, digits and dashes.')
         if protocol not in ALL_PROTOCOLS:
             raise FarviewError(f'{label}: "protocol" must be "rdp", "vnc", "android" or "ios".')
+        if "fps" in machine and machine["fps"] is not None:
+            fps = machine["fps"]
+            if not isinstance(fps, (int, float)) or isinstance(fps, bool) or not 0 < fps <= MAX_FPS:
+                raise FarviewError(f'{label}: "fps" must be a number between 0 and {int(MAX_FPS)}.')
         if protocol in PHONE_PROTOCOLS:
             if machine.get("monitors", 1) != 1:
                 raise FarviewError(f'{label}: a phone has 1 screen ("monitors" must be 1).')

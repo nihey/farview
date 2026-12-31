@@ -68,12 +68,14 @@ fun EditScreen(
     var username by remember { mutableStateOf(computer?.username.orEmpty()) }
     var password by remember { mutableStateOf("") }
     var layout by remember { mutableStateOf(computer?.keyboard ?: layoutFor(Locale.getDefault().country)) }
+    var fpsText by remember { mutableStateOf(computer?.fps?.let(::formatTargetFps).orEmpty()) }
     var removing by remember { mutableStateOf(false) }
 
     val hostList = hosts.split(' ', ',', ';', '\n').filter { it.isNotBlank() }
     val portNumber = port.toIntOrNull()?.takeIf { it in 1..65535 }
+    val parsedFps = parseFpsInput(fpsText)
     val complete = hostList.isNotEmpty() && portNumber != null && username.isNotBlank() &&
-        (password.isNotEmpty() || computer != null)
+        parsedFps.isSuccess && (password.isNotEmpty() || computer != null)
     val exact = KeyboardOptions(capitalization = KeyboardCapitalization.None, autoCorrectEnabled = false, keyboardType = KeyboardType.Uri)
 
     Column(
@@ -115,6 +117,14 @@ fun EditScreen(
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
         )
         LayoutChoice(layout) { layout = it }
+        OutlinedTextField(
+            fpsText, { fpsText = it }, wide,
+            label = { Text(stringResource(R.string.target_fps)) },
+            supportingText = { Text(stringResource(R.string.target_fps_help)) },
+            isError = parsedFps.isFailure,
+            singleLine = true,
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+        )
         Row(Modifier.padding(vertical = 12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             Button(
                 {
@@ -125,6 +135,7 @@ fun EditScreen(
                         port = portNumber ?: RDP_PORT,
                         username = username.trim(),
                         keyboard = layout,
+                        fps = parsedFps.getOrNull(),
                     )
                     save(edited, password.ifEmpty { null })
                 },

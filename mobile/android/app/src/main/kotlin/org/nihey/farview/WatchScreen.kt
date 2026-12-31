@@ -34,6 +34,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -57,6 +58,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import kotlinx.coroutines.delay
 import org.nihey.farview.LiveSession.State
 import org.nihey.farview.RemoteSession.End
 
@@ -67,6 +69,7 @@ fun WatchScreen(
     accepted: (fingerprint: String) -> Unit,
     edit: () -> Unit,
     close: () -> Unit,
+    initialMonitor: Int = 1,
 ) = Surface(Modifier.fillMaxSize()) {
     if (password == null) {
         EndedText(stringResource(R.string.password_lost), null, edit, close)
@@ -75,10 +78,16 @@ fun WatchScreen(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var attempt by remember { mutableIntStateOf(0) }
-    var monitor by remember { mutableIntStateOf(1) }
+    var monitor by remember { mutableIntStateOf(initialMonitor.coerceIn(1, computer.monitors)) }
     val direct = remember { mutableStateOf(false) }
+    val targetFps = remember(computer.id) { mutableStateOf(computer.fps) }
     val session = remember(attempt, monitor) {
-        LiveSession(computer.copy(port = computer.port + monitor - 1), scope, accepted) { context.clipboard().setPrimaryClip(ClipData.newPlainText(computer.name, it)) }
+        LiveSession(
+            computer = computer.copy(port = computer.port + monitor - 1),
+            scope = scope,
+            onAccepted = accepted,
+            onCopied = { context.clipboard().setPrimaryClip(ClipData.newPlainText(computer.name, it)) },
+        ).apply { this.targetFps = targetFps.value }
     }
     DisposableEffect(session) {
         session.open(password)
@@ -97,7 +106,7 @@ fun WatchScreen(
             }
         }
         State.Live -> LiveScreen(
-            session, direct,
+            session, direct, targetFps,
             nextMonitor = if (computer.monitors > 1) monitor % computer.monitors + 1 else null,
             show = { monitor = it },
             close = close,
@@ -122,6 +131,7 @@ fun WatchScreen(
 private fun LiveScreen(
     session: LiveSession,
     directState: MutableState<Boolean>,
+    targetFpsState: MutableState<Double?>,
     nextMonitor: Int?,
     show: (monitor: Int) -> Unit,
     close: () -> Unit,
@@ -131,6 +141,8 @@ private fun LiveScreen(
     val keyboard = remember(session) { RemoteKeyboard(session.remote) }
     var armed by remember { mutableStateOf(keyboard.armed) }
     var direct by directState
+    var targetFps by targetFpsState
+    var tuningFps by remember { mutableStateOf(false) }
     var closing by remember { mutableStateOf(false) }
     val say = { text: String -> Toast.makeText(context, text, Toast.LENGTH_LONG).show() }
     val type = { missing: Int ->
@@ -143,6 +155,12 @@ private fun LiveScreen(
     }
     val typing = WindowInsets.ime.getBottom(LocalDensity.current) > 0
 
+    LaunchedEffect(session) {
+        while (true) {
+            session.refreshFps()
+            delay(500L)
+        }
+    }
     BackHandler { closing = true }
     DisposableEffect(session) {
         session.repaint = screen::postInvalidateOnAnimation
@@ -159,12 +177,22 @@ private fun LiveScreen(
             }
         }
         if (typing) KeyRow(armed, { keyboard.toggle(it); armed = keyboard.armed }, { keyboard.tap(it); armed = keyboard.armed })
+        if (tuningFps) FpsRow(
+            liveFps = session.liveFps,
+            targetFps = targetFps,
+            change = { next ->
+                targetFps = next
+                session.targetFps = next
+            },
+        )
         // In two rows where one is too narrow, as with large text.
         FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
             BarButton({ if (typing) field.closeKeyboard() else field.openKeyboard() }, stringResource(R.string.keyboard))
             // These two are named after what a tap changes to.
             BarButton({ direct = !direct }, stringResource(if (direct) R.string.trackpad else R.string.touch))
             if (nextMonitor != null) BarButton({ show(nextMonitor) }, stringResource(R.string.monitor, nextMonitor))
+            val fpsLabel = if (targetFps == null) formatFps(session.liveFps) else "${formatFps(session.liveFps)} / ${formatTargetFps(targetFps)}"
+            BarButton({ tuningFps = !tuningFps }, fpsLabel)
             BarButton({
                 val text = context.clipboardText()
                 if (text.isNullOrEmpty()) say(resources.getString(R.string.nothing_to_paste)) else {
@@ -183,6 +211,27 @@ private fun LiveScreen(
         confirmButton = { TextButton(close) { Text(stringResource(R.string.close)) } },
         dismissButton = { TextButton({ closing = false }) { Text(stringResource(R.string.stay)) } },
     )
+}
+
+@Composable
+private fun FpsRow(liveFps: Double, targetFps: Double?, change: (Double?) -> Unit) = Row(
+    Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 2.dp),
+    horizontalArrangement = Arrangement.SpaceBetween,
+    verticalAlignment = Alignment.CenterVertically,
+) {
+    Text(
+        formatFps(liveFps),
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        style = MaterialTheme.typography.bodyMedium,
+    )
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        BarButton({ change(stepWatchFps(targetFps, -1)) }, "−")
+        Text(
+            stringResource(R.string.fps_target_label, formatTargetFps(targetFps)),
+            style = MaterialTheme.typography.bodyMedium,
+        )
+        BarButton({ change(stepWatchFps(targetFps, 1)) }, "+")
+    }
 }
 
 @Composable

@@ -29,7 +29,15 @@
   {
     "id": "android",
     "name": "Android phone",
-    "protocol": "android"
+    "protocol": "android",
+    "fps": 30
+  },
+  {
+    "id": "android-wifi",
+    "name": "Android over Wi-Fi",
+    "protocol": "android",
+    "serial": "100.64.0.20:5555",
+    "fps": 15
   },
   {
     "id": "iphone",

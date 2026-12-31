@@ -36,10 +36,14 @@ data class Computer(
     val monitors: Int = 1,
     /** The certificate the person accepted, if any yet. */
     val certificate: String? = null,
+    /** Optional target frames per second (null means Auto / uncapped). */
+    val fps: Double? = null,
     val id: String = UUID.randomUUID().toString(),
     /** Encrypted with a key that never leaves the phone's Keystore. */
     val sealedPassword: String = "",
 )
+
+private val computerJson = Json { ignoreUnknownKeys = true }
 
 /** The person's computers, in a file only this app can read. */
 class Computers(context: Context) {
@@ -47,7 +51,7 @@ class Computers(context: Context) {
     private val vault = Vault()
 
     fun load(): List<Computer> = try {
-        Json.decodeFromString(file.readFully().decodeToString())
+        computerJson.decodeFromString(file.readFully().decodeToString())
     } catch (_: FileNotFoundException) {
         emptyList()
     }

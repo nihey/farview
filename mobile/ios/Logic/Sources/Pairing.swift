@@ -17,9 +17,11 @@ struct Pairing: Equatable, Decodable {
     var monitors = 1
     /// The SHA-256 fingerprint of its certificate, so the first connection is safe too.
     var certificate: String?
+    /// Optional target frames per second (0 < fps <= 60).
+    var fps: Double?
 
     private enum CodingKeys: String, CodingKey {
-        case farview, name, hosts, username, password, port, keyboard, monitors, certificate
+        case farview, name, hosts, username, password, port, keyboard, monitors, certificate, fps
     }
 
     /// Nil when the text is not a farview code.
@@ -41,12 +43,14 @@ struct Pairing: Equatable, Decodable {
         keyboard = try values.decodeIfPresent(String.self, forKey: .keyboard)
         monitors = try values.decodeIfPresent(Int.self, forKey: .monitors) ?? 1
         certificate = try values.decodeIfPresent(String.self, forKey: .certificate)
+        fps = try values.decodeIfPresent(Double.self, forKey: .fps)
 
         let usable =
             version == Self.version && !hosts.isEmpty && (1...65535).contains(port)
             && monitors >= 1 && monitors <= 65536 - port
             && hosts.allSatisfy { !$0.trimmingCharacters(in: .whitespaces).isEmpty }
             && certificate.map(isFingerprint) ?? true
+            && fps.map(isValidFps) ?? true
         if !usable {
             throw DecodingError.dataCorrupted(
                 .init(codingPath: [], debugDescription: "not a usable farview code")

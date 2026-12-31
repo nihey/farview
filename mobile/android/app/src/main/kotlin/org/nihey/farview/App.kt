@@ -9,9 +9,10 @@ import androidx.compose.runtime.setValue
 
 private sealed interface Place {
     data object List : Place
+    data object Overview : Place
     data object Scan : Place
     data class Edit(val computer: Computer?) : Place
-    data class Watch(val id: String) : Place
+    data class Watch(val id: String, val monitor: Int = 1) : Place
 }
 
 @Composable
@@ -26,9 +27,22 @@ fun App(store: Computers, visible: Boolean) {
             visible,
             open = { place = Place.Watch(it.id) },
             edit = { place = Place.Edit(it) },
+            overview = { place = Place.Overview },
             scan = { place = Place.Scan },
             typeIn = { place = Place.Edit(null) },
         )
+
+        Place.Overview -> {
+            BackHandler(onBack = toList)
+            if (visible) {
+                OverviewScreen(
+                    computers = computers,
+                    passwordOf = store::passwordOf,
+                    open = { computer, monitor -> place = Place.Watch(computer.id, monitor) },
+                    back = toList,
+                )
+            }
+        }
 
         Place.Scan -> {
             BackHandler(onBack = toList)
@@ -68,6 +82,7 @@ fun App(store: Computers, visible: Boolean) {
                     accepted = { computers = store.save(computer.copy(certificate = it)) },
                     edit = { place = Place.Edit(computer) },
                     close = toList,
+                    initialMonitor = here.monitor,
                 )
             }
         }
@@ -85,6 +100,7 @@ private fun Pairing.asComputer(known: List<Computer>): Computer {
         keyboard = keyboard?.takeIf { it in LAYOUTS } ?: layoutFor(java.util.Locale.getDefault().country),
         monitors = monitors,
         certificate = certificate,
+        fps = fps ?: same?.fps,
     )
     return if (same == null) fresh else fresh.copy(id = same.id)
 }

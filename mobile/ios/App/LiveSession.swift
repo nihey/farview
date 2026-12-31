@@ -23,17 +23,19 @@ final class LiveSession: ObservableObject {
     private let computer: Computer
     private let accepted: (_ fingerprint: String) -> Void
     private let copied: (String) -> Void
+    private let requireKnownCertificate: Bool
     private var search: Task<Void, Never>?
     private let answered = DispatchSemaphore(value: 0)
     private var trusted = false
 
     init(
         _ computer: Computer, accepted: @escaping (_ fingerprint: String) -> Void,
-        copied: @escaping (String) -> Void
+        copied: @escaping (String) -> Void, requireKnownCertificate: Bool = false
     ) {
         self.computer = computer
         self.accepted = accepted
         self.copied = copied
+        self.requireKnownCertificate = requireKnownCertificate
     }
 
     func open(password: String) {
@@ -76,6 +78,7 @@ final class LiveSession: ObservableObject {
     private func accepts(_ fingerprint: String) -> Bool {
         let trust = Trust(accepted: computer.certificate, offered: fingerprint)
         if trust == .known { return true }
+        if requireKnownCertificate { return false }
         become(.question(trust, fingerprint: fingerprint))
         answered.wait()
         return trusted

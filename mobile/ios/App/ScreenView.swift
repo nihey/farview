@@ -5,11 +5,15 @@ struct Screen: UIViewRepresentable {
     let remote: RemoteSession
     let picture: Picture
     let direct: Bool
+    var targetFps: Double? = nil
+    var onFrame: (() -> Void)? = nil
 
     func makeUIView(context: Context) -> ScreenView { ScreenView(remote) }
 
     func updateUIView(_ view: ScreenView, context: Context) {
         view.direct = direct
+        view.targetFps = targetFps
+        view.onFrame = onFrame
         view.show(picture)
     }
 }
@@ -33,7 +37,11 @@ final class ScreenView: UIView, Hand {
     private var fingers: [UITouch] = []
     private var holding: Timer?
     private var frames: CADisplayLink?
+    private let pacer = FramePacer()
     private var wheel = (x: 0.0, y: 0.0)
+
+    var targetFps: Double?
+    var onFrame: (() -> Void)?
 
     var direct: Bool {
         get { touches.direct }
@@ -108,8 +116,11 @@ final class ScreenView: UIView, Hand {
     }
 
     @objc private func nextFrame() {
+        let now = CACurrentMediaTime()
+        guard pacer.shouldDraw(now: now, targetFps: targetFps) else { return }
         guard let image = picture?.ifChanged() else { return }
         still { pictureLayer.contents = image }
+        onFrame?()
     }
 
     private func place() {

@@ -403,8 +403,28 @@ def is_reachable(machine: dict) -> bool:
         return False
 
 
+def is_adb_tcp(serial: str | None) -> bool:
+    """Whether an adb serial is a Wi-Fi / TCP host:port target (e.g. '192.0.2.50:5555')."""
+    if not serial or ":" not in serial:
+        return False
+    host, _, port = serial.rpartition(":")
+    return bool(host) and port.isdigit() and 1 <= int(port) <= 65535
+
+
+def adb_connect(machine: dict, address: str, timeout: float = SSH_TIMEOUT_SECONDS) -> bool:
+    """Connects adb to a wireless debugging host:port target."""
+    try:
+        result = _run_adb(machine, ["connect", address], timeout=timeout)
+    except FarviewError:
+        return False
+    if result.returncode != 0:
+        return False
+    out = result.stdout.decode(errors="replace").lower()
+    return "connected to" in out or "already connected" in out
+
+
 def identify_phone(machine: dict, timeout: float = SSH_TIMEOUT_SECONDS) -> str:
-    """Returns the connected phone's USB serial/UDID, or raises FarviewError."""
+    """Returns the connected phone's USB/Wi-Fi serial or UDID, or raises FarviewError."""
     wanted = machine.get("serial")
     if machine["protocol"] == "android":
         devices = android_devices(machine, timeout=timeout)
@@ -415,6 +435,20 @@ def identify_phone(machine: dict, timeout: float = SSH_TIMEOUT_SECONDS) -> str:
                         return serial
                     if state == "unauthorized":
                         raise FarviewError(f"Accept the USB debugging prompt on {machine['name']}.")
+                    break
+            if is_adb_tcp(wanted) and adb_connect(machine, wanted, timeout=timeout):
+                devices = android_devices(machine, timeout=timeout)
+                for serial, state in devices:
+                    if serial == wanted:
+                        if state == "device":
+                            return serial
+                        if state == "unauthorized":
+                            raise FarviewError(
+                                f"Accept the wireless debugging prompt on {machine['name']}."
+                            )
+                        raise FarviewError(f"{machine['name']} is {state}.")
+            for serial, state in devices:
+                if serial == wanted and state != "device":
                     raise FarviewError(f"{machine['name']} is {state}.")
             raise not_answering(machine)
         for serial, state in devices:

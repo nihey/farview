@@ -384,6 +384,11 @@ class PairTest(AnsweringCase):
         self.farview("--pair", "linux")
         self.assertEqual(json.loads((self.dir / "log.qr").read_text())["monitors"], 3)
 
+    def test_includes_optional_fps(self) -> None:
+        self.write_machines(self.machine("linux", fps=15))
+        self.farview("--pair", "linux")
+        self.assertEqual(json.loads((self.dir / "log.qr").read_text())["fps"], 15)
+
     def test_hides_the_password_from_other_programs(self) -> None:
         result = self.farview("--pair", "linux")
         self.assertNotIn(SECRET, (self.dir / "log.qr-args").read_text())
