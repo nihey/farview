@@ -398,15 +398,35 @@ class PairTest(AnsweringCase):
         self.farview("--pair", "linux")
         self.assertFalse((self.dir / "log.args").exists())
 
+    def test_pairs_all_rdp_computers_at_once(self) -> None:
+        self.write_machines(
+            self.machine("linux", keyboard="br", monitors=2),
+            self.machine("mac", protocol="vnc"),
+            self.machine("off", host="127.0.0.1", port=1),
+        )
+        result = self.farview("--pair")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("THE-CODE", result.stdout)
+        payload = json.loads((self.dir / "log.qr").read_text())
+        self.assertEqual(payload["farview"], 1)
+        self.assertEqual([c["name"] for c in payload["computers"]], ["LINUX", "OFF"])
+        self.assertIn("certificate", payload["computers"][0])
+        self.assertNotIn("certificate", payload["computers"][1])
+        self.assertEqual(payload["computers"][0]["monitors"], 2)
+
     def test_explains_what_stops_it(self) -> None:
-        for computer, reason in (("mac", "RDP"), ("off", "not answering"), (None, "which")):
+        for computer, reason in (("mac", "RDP"), ("off", "not answering")):
             with self.subTest(computer=computer):
-                result = self.farview("--pair", *([computer] if computer else []))
+                result = self.farview("--pair", computer)
                 self.assertEqual(result.returncode, 1, result)
                 self.assertIn(reason, result.stderr)
                 self.assertNotIn("Traceback", result.stderr)
         (self.dir / "qrencode").unlink()
         self.assertIn("qrencode is not installed", self.farview("--pair", "linux").stderr)
+        self.write_machines(self.machine("mac", protocol="vnc"))
+        result = self.farview("--pair")
+        self.assertEqual(result.returncode, 1, result)
+        self.assertIn("RDP", result.stderr)
 
 
 if __name__ == "__main__":

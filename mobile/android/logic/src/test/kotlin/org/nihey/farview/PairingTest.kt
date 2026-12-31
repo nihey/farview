@@ -55,4 +55,21 @@ class PairingTest {
         val withFps = readPairing(code.replace("\"monitors\":3", "\"monitors\":3,\"fps\":15"))
         assertEquals(15.0, withFps?.fps)
     }
+
+    @Test
+    fun `reads a multi-computer pairing bundle`() {
+        val bundle = """{"farview":1,"computers":[
+            {"name":"Office","hosts":["100.64.0.10"],"port":3389,"username":"u","password":"p","monitors":3,"certificate":"$print"},
+            {"name":"Lab","hosts":["100.64.0.11"],"username":"u2","password":"p2","fps":2}
+        ]}"""
+        val pairings = readPairings(bundle)
+        assertEquals(2, pairings?.size)
+        assertEquals("Office", pairings?.get(0)?.name)
+        assertEquals(3, pairings?.get(0)?.monitors)
+        assertEquals("Lab", pairings?.get(1)?.name)
+        assertEquals(2.0, pairings?.get(1)?.fps)
+        assertEquals(listOf(readPairing(code)!!), readPairings(code))
+        assertNull(readPairings("""{"farview":1,"computers":[]}"""))
+        assertNull(readPairings("""{"farview":2,"computers":[{"name":"A","hosts":["100.64.0.10"],"username":"u","password":"p"}]}"""))
+    }
 }

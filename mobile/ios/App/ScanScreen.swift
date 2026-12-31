@@ -3,7 +3,7 @@ import SwiftUI
 
 struct ScanScreen: View {
     let visible: Bool
-    let found: (Pairing) -> Void
+    let found: ([Pairing]) -> Void
     let typeIn: () -> Void
     let back: () -> Void
     @State private var allowed = AVCaptureDevice.authorizationStatus(for: .video) != .denied
@@ -17,7 +17,7 @@ struct ScanScreen: View {
                     RoundedRectangle(cornerRadius: 16).fill(Color.black)
                     if visible && allowed {
                         CodeCamera { code in
-                            if let pairing = Pairing(code: code) { found(pairing) } else { other = true }
+                            if let pairings = Pairing.readAll(code: code) { found(pairings) } else { other = true }
                         }
                         .clipShape(RoundedRectangle(cornerRadius: 16))
                     }
@@ -41,7 +41,7 @@ struct ScanScreen: View {
         } else if other {
             "This is not a farview code."
         } else {
-            "Run “farview --\u{2060}pair” with the computer’s name, and point the camera at the code."
+            "Run “farview --\u{2060}pair” to add all computers at once (or pass one computer’s name), and point the camera at the code."
         }
     }
 }

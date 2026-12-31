@@ -48,8 +48,12 @@ fun App(store: Computers, visible: Boolean) {
             BackHandler(onBack = toList)
             ScanScreen(
                 visible,
-                found = {
-                    computers = store.save(it.asComputer(computers), it.password)
+                found = { pairings ->
+                    var updated = computers
+                    for (pairing in pairings) {
+                        updated = store.save(pairing.asComputer(updated), pairing.password)
+                    }
+                    computers = updated
                     toList()
                 },
                 typeIn = { place = Place.Edit(null) },

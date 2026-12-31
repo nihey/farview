@@ -76,8 +76,9 @@ An earlier version was a web page with a gateway (`guacd`). It was removed on 20
 
 ## The pairing code
 
-`farview <id> --pair` shows it, and `Pairing.kt` and `Pairing.swift` read it. Change them together, and
-their tests.
+`farview <id> --pair` shows a single computer's code, and `farview --pair` shows a bundle with all
+RDP computers in `machines.json` (`{"farview":1,"computers":[...]}`) so the phone can be set up in
+one scan. `Pairing.kt` and `Pairing.swift` read both. Change them together, and their tests.
 
     {"farview":1,"name":"Office","hosts":["192.0.2.7","100.64.0.10"],"port":3389,
      "username":"farview","password":"...","keyboard":"br","monitors":2,"fps":15,"certificate":"ab:cd:..."}

@@ -60,6 +60,24 @@ final class PairingTests: XCTestCase {
         XCTAssertEqual(pairing.fps, 15.0)
     }
 
+    func testReadsMultiComputerPairingBundle() throws {
+        let bundle = """
+        {"farview":1,"computers":[
+            {"name":"Office","hosts":["100.64.0.10"],"port":3389,"username":"u","password":"p","monitors":3,"certificate":"\(fingerprint)"},
+            {"name":"Lab","hosts":["100.64.0.11"],"username":"u2","password":"p2","fps":2}
+        ]}
+        """
+        let pairings = try XCTUnwrap(Pairing.readAll(code: bundle))
+        XCTAssertEqual(pairings.count, 2)
+        XCTAssertEqual(pairings[0].name, "Office")
+        XCTAssertEqual(pairings[0].monitors, 3)
+        XCTAssertEqual(pairings[1].name, "Lab")
+        XCTAssertEqual(pairings[1].fps, 2.0)
+        XCTAssertEqual(Pairing.readAll(code: code), [try XCTUnwrap(Pairing(code: code))])
+        XCTAssertNil(Pairing.readAll(code: #"{"farview":1,"computers":[]}"#))
+        XCTAssertNil(Pairing.readAll(code: #"{"farview":2,"computers":[{"name":"A","hosts":["100.64.0.10"],"username":"u","password":"p"}]}"#))
+    }
+
     func testBecomesAComputer() throws {
         let computer = Computer(try XCTUnwrap(Pairing(code: code)), known: [], country: "US")
         XCTAssertEqual(computer.name, "Linux laptop")

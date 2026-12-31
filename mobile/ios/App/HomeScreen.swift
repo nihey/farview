@@ -45,10 +45,12 @@ struct HomeScreen: View {
         case .scan:
             ScanScreen(
                 visible: visible,
-                found: { pairing in
+                found: { pairings in
                     let country = Locale.current.region?.identifier ?? ""
-                    let computer = Computer(pairing, known: computers.all, country: country)
-                    computers.save(computer, password: pairing.password)
+                    for pairing in pairings {
+                        let computer = Computer(pairing, known: computers.all, country: country)
+                        computers.save(computer, password: pairing.password)
+                    }
                     place = .list
                 },
                 typeIn: { place = .edit(nil) },

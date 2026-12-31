@@ -14,7 +14,7 @@
     <string name="overview_tap_hint">Tap a screen to open it</string>
     <string name="verify_certificate">Tap to verify certificate</string>
     <string name="no_computers">No computers yet</string>
-    <string name="no_computers_text">On a computer with farview, run “farview --pair” with the computer’s name, and scan the code it shows.</string>
+    <string name="no_computers_text">On a computer with farview, run “farview --pair” to add all computers at once (or pass one computer’s name), and scan the code it shows.</string>
     <string name="scan">Scan code</string>
     <string name="type_in">Type it in</string>
     <string name="looking">Looking for it…</string>
@@ -43,7 +43,7 @@
     <string name="back">Back</string>
 
     <string name="scan_title">Scan the code</string>
-    <string name="scan_text">Run “farview --pair” with the computer’s name, and point the camera at the code.</string>
+    <string name="scan_text">Run “farview --pair” to add all computers at once (or pass one computer’s name), and point the camera at the code.</string>
     <string name="scan_other">This is not a farview code.</string>
     <string name="camera_needed">Scanning needs the camera. You can allow it in the settings, or type the computer in.</string>
 

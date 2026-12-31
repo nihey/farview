@@ -37,7 +37,18 @@ private const val PAIRING_VERSION = 1
 private val FINGERPRINT = Regex("([0-9a-fA-F]{2}:){31}[0-9a-fA-F]{2}")
 private val format = Json { ignoreUnknownKeys = true }
 
-/** Null when the text is not a farview code. */
+@Serializable
+private data class PairingBundle(
+    val computers: List<Pairing>,
+    @SerialName("farview") val version: Int,
+) {
+    init {
+        require(version == PAIRING_VERSION)
+        require(computers.isNotEmpty())
+    }
+}
+
+/** Null when the text is not a single-computer farview code. */
 fun readPairing(text: String): Pairing? {
     if ("\"farview\"" !in text) return null
     return try {
@@ -45,4 +56,18 @@ fun readPairing(text: String): Pairing? {
     } catch (_: IllegalArgumentException) {
         null
     }
+}
+
+/** Reads either a single-computer code or an all-computers bundle from "farview --pair". */
+fun readPairings(text: String): List<Pairing>? {
+    if ("\"farview\"" !in text) return null
+    if ("\"computers\"" in text) {
+        val bundle = try {
+            format.decodeFromString<PairingBundle>(text)
+        } catch (_: IllegalArgumentException) {
+            null
+        }
+        if (bundle != null) return bundle.computers
+    }
+    return readPairing(text)?.let(::listOf)
 }

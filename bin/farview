@@ -247,28 +247,32 @@ def addresses_of(host: str) -> list[str]:
     return [host] if number == host or number.startswith("127.") else [host, number]
 
 
-def show_pairing_code(machine: dict) -> None:
-    if machine["protocol"] != "rdp":
-        raise FarviewError("The phone app only controls computers over RDP for now.")
-    qrencode = shutil.which("qrencode")
-    if not qrencode:
-        raise FarviewError("qrencode is not installed. On Debian: sudo apt install qrencode")
-
-    pairing = {
-        "farview": 1,
+def _pairing_entry(machine: dict, *, require_certificate: bool = True) -> dict:
+    entry: dict = {
         "name": machine["name"],
         "hosts": addresses_of(machine["host"]),
         "port": port_of(machine),
         "username": machine["username"],
         "password": machine["password"],
-        "certificate": certificate_of(machine),
     }
+    try:
+        entry["certificate"] = certificate_of(machine)
+    except FarviewError:
+        if require_certificate:
+            raise
     for optional in ("keyboard", "monitors", "fps"):
         if machine.get(optional):
-            pairing[optional] = machine[optional]
+            entry[optional] = machine[optional]
+    return entry
+
+
+def _display_pairing_qr(payload: dict, prompt: str) -> None:
+    qrencode = shutil.which("qrencode")
+    if not qrencode:
+        raise FarviewError("qrencode is not installed. On Debian: sudo apt install qrencode")
     code = subprocess.run(
         [qrencode, "-t", "ANSIUTF8", "-l", "L", "-m", "2"],
-        input=json.dumps(pairing, ensure_ascii=False, separators=(",", ":")),
+        input=json.dumps(payload, ensure_ascii=False, separators=(",", ":")),
         text=True,
         capture_output=True,
     )
@@ -282,11 +286,33 @@ def show_pairing_code(machine: dict) -> None:
     # leaves nothing behind to scroll back to.
     print(f"\033[?1049h\033[H{code.stdout}")
     try:
-        input(f"Scan this in the farview app to add {machine['name']}. Then press Enter. ")
+        input(prompt)
     except (EOFError, KeyboardInterrupt):
         pass
     finally:
         print("\033[?1049l", end="", flush=True)
+
+
+def show_pairing_code(machine: dict) -> None:
+    if machine["protocol"] != "rdp":
+        raise FarviewError("The phone app only controls computers over RDP for now.")
+    pairing = {"farview": 1, **_pairing_entry(machine, require_certificate=True)}
+    _display_pairing_qr(
+        pairing,
+        f"Scan this in the farview app to add {machine['name']}. Then press Enter. ",
+    )
+
+
+def show_all_pairing_code(machines: list[dict]) -> None:
+    rdp_machines = [m for m in machines if m["protocol"] == "rdp"]
+    if not rdp_machines:
+        raise FarviewError("There are no RDP computers in machines.json to pair.")
+    entries = [_pairing_entry(m, require_certificate=False) for m in rdp_machines]
+    names = ", ".join(m["name"] for m in rdp_machines)
+    _display_pairing_qr(
+        {"farview": 1, "computers": entries},
+        f"Scan this in the farview app to add all {len(entries)} computers ({names}). Then press Enter. ",
+    )
 
 
 def main() -> None:
@@ -354,7 +380,8 @@ def main() -> None:
         return
     if not arguments.computer:
         if arguments.pair:
-            raise FarviewError("Say which computer to pair, such as: farview --pair laptop")
+            show_all_pairing_code(load_machines())
+            return
         if arguments.agents:
             raise FarviewError(
                 f"Say which computer, such as: farview laptop --agents {arguments.agents}"
