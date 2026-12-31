@@ -43,11 +43,22 @@ data class Computer(
     val sealedPassword: String = "",
 )
 
+@Serializable
+data class HubConfig(
+    val name: String,
+    val hosts: List<String>,
+    val port: Int = HUB_PORT,
+    val certificate: String,
+    /** Encrypted with a key that never leaves the phone's Keystore. */
+    val sealedToken: String = "",
+)
+
 private val computerJson = Json { ignoreUnknownKeys = true }
 
-/** The person's computers, in a file only this app can read. */
+/** The person's computers and optional hub, in files only this app can read. */
 class Computers(context: Context) {
     private val file = AtomicFile(File(context.filesDir, "computers.json"))
+    private val hubFile = AtomicFile(File(context.filesDir, "hub.json"))
     private val vault = Vault()
 
     fun load(): List<Computer> = try {
@@ -67,6 +78,39 @@ class Computers(context: Context) {
 
     /** Null when the phone lost the key, as after moving to a new phone. */
     fun passwordOf(computer: Computer): String? = vault.open(computer.sealedPassword, computer.id)
+
+    fun loadHub(): HubConfig? = try {
+        computerJson.decodeFromString(hubFile.readFully().decodeToString())
+    } catch (_: FileNotFoundException) {
+        null
+    } catch (_: IllegalArgumentException) {
+        null
+    }
+
+    fun saveHub(pairing: HubPairing): HubConfig {
+        val saved = HubConfig(
+            name = pairing.name,
+            hosts = pairing.hosts,
+            port = pairing.port,
+            certificate = pairing.certificate,
+            sealedToken = vault.seal(pairing.token, HUB_OWNER),
+        )
+        val stream = hubFile.startWrite()
+        try {
+            stream.write(Json.encodeToString(saved).encodeToByteArray())
+            hubFile.finishWrite(stream)
+        } catch (failure: java.io.IOException) {
+            hubFile.failWrite(stream)
+            throw failure
+        }
+        return saved
+    }
+
+    fun tokenOf(hub: HubConfig): String? = vault.open(hub.sealedToken, HUB_OWNER)
+
+    private companion object {
+        const val HUB_OWNER = "farview-hub"
+    }
 
     private fun write(computers: List<Computer>): List<Computer> {
         val stream = file.startWrite()
@@ -132,6 +176,13 @@ private const val PROBE_TIMEOUT_MS = 4000
 suspend fun reachableHost(computer: Computer): String? = channelFlow {
     for (host in computer.hosts) launch {
         if (answers(host, computer.port)) send(host)
+    }
+}.firstOrNull()
+
+/** The first of the hub's addresses that answers, or null when none does. */
+suspend fun reachableHubHost(hub: HubConfig): String? = channelFlow {
+    for (host in hub.hosts) launch {
+        if (answers(host, hub.port)) send(host)
     }
 }.firstOrNull()
 

@@ -72,4 +72,22 @@ class PairingTest {
         assertNull(readPairings("""{"farview":1,"computers":[]}"""))
         assertNull(readPairings("""{"farview":2,"computers":[{"name":"A","hosts":["100.64.0.10"],"username":"u","password":"p"}]}"""))
     }
+
+    @Test
+    fun `reads a bundle with hub pairing info`() {
+        val bundle = """{"farview":1,"computers":[
+            {"name":"Office","hosts":["100.64.0.10"],"port":3389,"username":"u","password":"p","monitors":2,"certificate":"$print"}
+        ],"hub":{"name":"Hub","hosts":["100.64.0.10"],"port":3399,"token":"tok123","certificate":"$print"}}"""
+        val payload = readPairingPayload(bundle)
+        assertEquals(1, payload?.computers?.size)
+        assertEquals("Hub", payload?.hub?.name)
+        assertEquals(3399, payload?.hub?.port)
+        assertEquals("tok123", payload?.hub?.token)
+        assertEquals(print, payload?.hub?.certificate)
+        // Hub-only bundle is also valid.
+        val hubOnly = """{"farview":1,"computers":[],"hub":{"name":"Hub","hosts":["100.64.0.10"],"token":"tok123","certificate":"$print"}}"""
+        assertEquals("Hub", readPairingPayload(hubOnly)?.hub?.name)
+        // Bad hub certificate is rejected.
+        assertNull(readPairingPayload(hubOnly.replace(print, "bad")))
+    }
 }

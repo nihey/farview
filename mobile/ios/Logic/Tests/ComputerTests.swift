@@ -78,6 +78,25 @@ final class PairingTests: XCTestCase {
         XCTAssertNil(Pairing.readAll(code: #"{"farview":2,"computers":[{"name":"A","hosts":["100.64.0.10"],"username":"u","password":"p"}]}"#))
     }
 
+    func testReadsBundleWithHubPairingInfo() throws {
+        let bundle = """
+        {"farview":1,"computers":[
+            {"name":"Office","hosts":["100.64.0.10"],"port":3389,"username":"u","password":"p","monitors":2,"certificate":"\(fingerprint)"}
+        ],"hub":{"name":"Hub","hosts":["100.64.0.10"],"port":3399,"token":"tok123","certificate":"\(fingerprint)"}}
+        """
+        let payload = try XCTUnwrap(Pairing.readPayload(code: bundle))
+        XCTAssertEqual(payload.computers.count, 1)
+        XCTAssertEqual(payload.hub?.name, "Hub")
+        XCTAssertEqual(payload.hub?.port, 3399)
+        XCTAssertEqual(payload.hub?.token, "tok123")
+        XCTAssertEqual(payload.hub?.certificate, fingerprint)
+        let hubOnly = """
+        {"farview":1,"computers":[],"hub":{"name":"Hub","hosts":["100.64.0.10"],"token":"tok123","certificate":"\(fingerprint)"}}
+        """
+        XCTAssertEqual(Pairing.readPayload(code: hubOnly)?.hub?.name, "Hub")
+        XCTAssertNil(Pairing.readPayload(code: hubOnly.replacingOccurrences(of: fingerprint, with: "bad")))
+    }
+
     func testBecomesAComputer() throws {
         let computer = Computer(try XCTUnwrap(Pairing(code: code)), known: [], country: "US")
         XCTAssertEqual(computer.name, "Linux laptop")

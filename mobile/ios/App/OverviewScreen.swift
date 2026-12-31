@@ -10,11 +10,15 @@ private struct OverviewTarget: Identifiable {
     }
 }
 
-/// Live multi-screen grid overseeing every saved computer and monitor at once.
+/// Live multi-screen grid overseeing every saved computer, monitor, VNC Mac and USB phone.
 struct OverviewScreen: View {
     let computers: [Computer]
+    let hubClient: HubClient?
+    let extraHubTargets: [HubTarget]
+    let statsByName: [String: HubStats]
     let passwordOf: (Computer) -> String?
     let open: (Computer, Int) -> Void
+    let openHub: (HubTarget) -> Void
     let back: () -> Void
 
     private var targets: [OverviewTarget] {
@@ -33,8 +37,18 @@ struct OverviewScreen: View {
                         OverviewTile(
                             target: target,
                             password: passwordOf(target.computer),
+                            stats: statsByName[target.computer.name.lowercased()],
                             open: { open(target.computer, target.monitor) }
                         )
+                    }
+                    if let hubClient {
+                        ForEach(extraHubTargets) { target in
+                            HubOverviewTile(
+                                client: hubClient,
+                                target: target,
+                                open: { openHub(target) }
+                            )
+                        }
                     }
                 }
                 .padding(12)
@@ -54,6 +68,7 @@ struct OverviewScreen: View {
 private struct OverviewTile: View {
     let target: OverviewTarget
     let password: String?
+    let stats: HubStats?
     let open: () -> Void
     @StateObject private var session: LiveSession
     @State private var targetFps: Double
@@ -64,9 +79,12 @@ private struct OverviewTile: View {
 
     private var hasTrustedCert: Bool { target.computer.certificate != nil }
 
-    init(target: OverviewTarget, password: String?, open: @escaping () -> Void) {
+    init(
+        target: OverviewTarget, password: String?, stats: HubStats?, open: @escaping () -> Void
+    ) {
         self.target = target
         self.password = password
+        self.stats = stats
         self.open = open
         _targetFps = State(initialValue: target.computer.fps ?? defaultOverviewFps)
         _session = StateObject(
@@ -126,6 +144,17 @@ private struct OverviewTile: View {
             .aspectRatio(16.0 / 10.0, contentMode: .fit)
             .contentShape(Rectangle())
             .onTapGesture(perform: open)
+
+            if let text = stats?.text, !text.isEmpty {
+                Text(text)
+                    .font(.caption2)
+                    .foregroundStyle(hubStatsColor(stats?.severity))
+                    .lineLimit(1)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 4)
+                    .background(Color.card)
+            }
         }
         .clipShape(RoundedRectangle(cornerRadius: 12))
         .overlay(
@@ -207,6 +236,109 @@ private struct OverviewTile: View {
             case .unreachable: return "Not reachable from this network"
             case .loginRefused: return "Login refused"
             default: return "Connection lost"
+            }
+        }
+    }
+}
+
+private struct HubOverviewTile: View {
+    let client: HubClient
+    let target: HubTarget
+    let open: () -> Void
+    @State private var targetFps: Double
+    @State private var liveFps = 0.0
+    @State private var image: UIImage?
+    @State private var errorText: String?
+    @State private var fpsMeter = FpsMeter(window: 4.0)
+
+    init(client: HubClient, target: HubTarget, open: @escaping () -> Void) {
+        self.client = client
+        self.target = target
+        self.open = open
+        _targetFps = State(initialValue: target.fps ?? defaultOverviewFps)
+    }
+
+    private var isLive: Bool { image != nil && errorText == nil }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 6) {
+                Circle()
+                    .fill(isLive ? Color.green : Color.orange)
+                    .frame(width: 8, height: 8)
+                Text(target.name)
+                    .font(.caption.bold())
+                    .lineLimit(1)
+                Spacer(minLength: 2)
+                Button("−") { targetFps = stepOverviewFps(targetFps, delta: -1) }
+                    .font(.caption.bold())
+                    .buttonStyle(.borderless)
+                Text("\(formatFps(liveFps))/\(formatTargetFps(targetFps))")
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                Button("+") { targetFps = stepOverviewFps(targetFps, delta: 1) }
+                    .font(.caption.bold())
+                    .buttonStyle(.borderless)
+            }
+            .padding(.horizontal, 8)
+            .padding(.vertical, 6)
+            .background(Color.card)
+
+            ZStack {
+                Color.black
+                if let image, errorText == nil {
+                    Image(uiImage: image)
+                        .resizable()
+                        .scaledToFit()
+                } else {
+                    Text(errorText ?? "Looking for it…")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .multilineTextAlignment(.center)
+                        .padding(10)
+                }
+            }
+            .aspectRatio(16.0 / 10.0, contentMode: .fit)
+            .contentShape(Rectangle())
+            .onTapGesture(perform: open)
+
+            if let text = target.stats?.text, !text.isEmpty {
+                Text(text)
+                    .font(.caption2)
+                    .foregroundStyle(hubStatsColor(target.stats?.severity))
+                    .lineLimit(1)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 4)
+                    .background(Color.card)
+            }
+        }
+        .clipShape(RoundedRectangle(cornerRadius: 12))
+        .overlay(
+            RoundedRectangle(cornerRadius: 12)
+                .stroke(Color.secondary.opacity(0.25), lineWidth: 1)
+        )
+        .task(id: target.id) {
+            while !Task.isCancelled {
+                let started = CACurrentMediaTime()
+                let result = await client.fetchScreen(id: target.id, monitor: 1, maxW: 540, maxH: 540)
+                let ok: Bool
+                switch result {
+                case .success(let frame):
+                    image = frame.image
+                    errorText = nil
+                    liveFps = fpsMeter.tick(now: CACurrentMediaTime())
+                    ok = true
+                case .failure(let error):
+                    errorText = error.localizedDescription
+                    liveFps = fpsMeter.fps(now: CACurrentMediaTime())
+                    ok = false
+                }
+                let elapsed = CACurrentMediaTime() - started
+                let gap = (1.0 / max(0.1, targetFps)) - elapsed
+                let sleepMs = ok ? max(150, Int(gap * 1000)) : 3000
+                try? await Task.sleep(for: .milliseconds(sleepMs))
             }
         }
     }

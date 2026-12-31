@@ -5,6 +5,7 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 
 const val RDP_PORT = 3389
+const val HUB_PORT = 3399
 
 /** A computer as "farview --pair" describes it in a QR code. */
 @Serializable
@@ -33,18 +34,42 @@ data class Pairing(
     }
 }
 
+/** An authenticated farview hub exposing VNC, USB phones and live stats over TLS. */
+@Serializable
+data class HubPairing(
+    val name: String,
+    val hosts: List<String>,
+    val port: Int = HUB_PORT,
+    val token: String,
+    val certificate: String,
+) {
+    init {
+        require(hosts.isNotEmpty() && hosts.none { it.isBlank() })
+        require(port in 1..65535)
+        require(token.isNotBlank())
+        require(FINGERPRINT.matches(certificate))
+    }
+}
+
+/** Everything extracted from scanning one QR code. */
+data class PairingPayload(
+    val computers: List<Pairing>,
+    val hub: HubPairing? = null,
+)
+
 private const val PAIRING_VERSION = 1
 private val FINGERPRINT = Regex("([0-9a-fA-F]{2}:){31}[0-9a-fA-F]{2}")
 private val format = Json { ignoreUnknownKeys = true }
 
 @Serializable
 private data class PairingBundle(
-    val computers: List<Pairing>,
+    val computers: List<Pairing> = emptyList(),
+    val hub: HubPairing? = null,
     @SerialName("farview") val version: Int,
 ) {
     init {
         require(version == PAIRING_VERSION)
-        require(computers.isNotEmpty())
+        require(computers.isNotEmpty() || hub != null)
     }
 }
 
@@ -58,16 +83,20 @@ fun readPairing(text: String): Pairing? {
     }
 }
 
-/** Reads either a single-computer code or an all-computers bundle from "farview --pair". */
-fun readPairings(text: String): List<Pairing>? {
+/** Reads a single-computer code or an all-computers + optional hub bundle from "farview --pair". */
+fun readPairingPayload(text: String): PairingPayload? {
     if ("\"farview\"" !in text) return null
-    if ("\"computers\"" in text) {
+    if ("\"computers\"" in text || "\"hub\"" in text) {
         val bundle = try {
             format.decodeFromString<PairingBundle>(text)
         } catch (_: IllegalArgumentException) {
             null
         }
-        if (bundle != null) return bundle.computers
+        if (bundle != null) return PairingPayload(bundle.computers, bundle.hub)
     }
-    return readPairing(text)?.let(::listOf)
+    return readPairing(text)?.let { PairingPayload(listOf(it)) }
 }
+
+/** Reads either a single-computer code or an all-computers bundle from "farview --pair". */
+fun readPairings(text: String): List<Pairing>? =
+    readPairingPayload(text)?.computers?.takeIf { it.isNotEmpty() }

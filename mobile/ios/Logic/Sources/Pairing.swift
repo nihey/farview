@@ -1,6 +1,46 @@
 import Foundation
 
 let rdpPort = 3389
+let hubPort = 3399
+
+/// An authenticated farview hub exposing VNC, USB phones and live stats over TLS.
+struct HubPairing: Equatable, Decodable {
+    var name: String
+    var hosts: [String]
+    var port = hubPort
+    var token: String
+    var certificate: String
+
+    private enum CodingKeys: String, CodingKey {
+        case name, hosts, port, token, certificate
+    }
+
+    init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        name = try values.decode(String.self, forKey: .name)
+        hosts = try values.decode([String].self, forKey: .hosts)
+        port = try values.decodeIfPresent(Int.self, forKey: .port) ?? hubPort
+        token = try values.decode(String.self, forKey: .token)
+        certificate = try values.decode(String.self, forKey: .certificate)
+
+        let usable =
+            !hosts.isEmpty && (1...65535).contains(port)
+            && !token.trimmingCharacters(in: .whitespaces).isEmpty
+            && hosts.allSatisfy { !$0.trimmingCharacters(in: .whitespaces).isEmpty }
+            && isFingerprint(certificate)
+        if !usable {
+            throw DecodingError.dataCorrupted(
+                .init(codingPath: [], debugDescription: "not a usable farview hub")
+            )
+        }
+    }
+}
+
+/// Everything extracted from scanning one QR code.
+struct PairingPayload: Equatable {
+    var computers: [Pairing]
+    var hub: HubPairing?
+}
 
 /// A computer as "farview --pair" describes it in a QR code.
 struct Pairing: Equatable, Decodable {
@@ -32,13 +72,19 @@ struct Pairing: Equatable, Decodable {
         self = pairing
     }
 
-    /// Reads either a single-computer code or an all-computers bundle from "farview --pair".
-    static func readAll(code: String) -> [Pairing]? {
+    /// Reads a single-computer code or an all-computers + optional hub bundle from "farview --pair".
+    static func readPayload(code: String) -> PairingPayload? {
         let data = Data(code.utf8)
         if let bundle = try? JSONDecoder().decode(PairingBundle.self, from: data) {
-            return bundle.computers
+            return PairingPayload(computers: bundle.computers, hub: bundle.hub)
         }
-        return Pairing(code: code).map { [$0] }
+        return Pairing(code: code).map { PairingPayload(computers: [$0], hub: nil) }
+    }
+
+    /// Reads either a single-computer code or an all-computers bundle from "farview --pair".
+    static func readAll(code: String) -> [Pairing]? {
+        guard let payload = readPayload(code: code), !payload.computers.isEmpty else { return nil }
+        return payload.computers
     }
 
     init(from decoder: Decoder) throws {
@@ -84,21 +130,24 @@ private struct BundleEntry: Decodable {
 
 private struct PairingBundle: Decodable {
     let computers: [Pairing]
+    let hub: HubPairing?
 
     private enum CodingKeys: String, CodingKey {
-        case farview, computers
+        case farview, computers, hub
     }
 
     init(from decoder: Decoder) throws {
         let values = try decoder.container(keyedBy: CodingKeys.self)
         let version = try values.decode(Int.self, forKey: .farview)
-        let entries = try values.decode([BundleEntry].self, forKey: .computers)
-        guard version == 1, !entries.isEmpty else {
+        let entries = try values.decodeIfPresent([BundleEntry].self, forKey: .computers) ?? []
+        let hub = try values.decodeIfPresent(HubPairing.self, forKey: .hub)
+        guard version == 1, !entries.isEmpty || hub != nil else {
             throw DecodingError.dataCorrupted(
                 .init(codingPath: [], debugDescription: "not a usable farview bundle")
             )
         }
         computers = entries.map(\.pairing)
+        self.hub = hub
     }
 }
 

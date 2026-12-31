@@ -3,7 +3,7 @@ import SwiftUI
 
 struct ScanScreen: View {
     let visible: Bool
-    let found: ([Pairing]) -> Void
+    let found: (PairingPayload) -> Void
     let typeIn: () -> Void
     let back: () -> Void
     @State private var allowed = AVCaptureDevice.authorizationStatus(for: .video) != .denied
@@ -17,7 +17,7 @@ struct ScanScreen: View {
                     RoundedRectangle(cornerRadius: 16).fill(Color.black)
                     if visible && allowed {
                         CodeCamera { code in
-                            if let pairings = Pairing.readAll(code: code) { found(pairings) } else { other = true }
+                            if let payload = Pairing.readPayload(code: code) { found(payload) } else { other = true }
                         }
                         .clipShape(RoundedRectangle(cornerRadius: 16))
                     }

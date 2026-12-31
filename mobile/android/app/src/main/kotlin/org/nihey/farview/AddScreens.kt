@@ -184,7 +184,7 @@ private fun LayoutChoice(chosen: String, choose: (String) -> Unit) {
 }
 
 @Composable
-fun ScanScreen(visible: Boolean, found: (List<Pairing>) -> Unit, typeIn: () -> Unit, back: () -> Unit) = Surface(Modifier.fillMaxSize()) {
+fun ScanScreen(visible: Boolean, found: (PairingPayload) -> Unit, typeIn: () -> Unit, back: () -> Unit) = Surface(Modifier.fillMaxSize()) {
     val context = LocalContext.current
     var allowed by remember {
         mutableStateOf(ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED)
@@ -207,8 +207,8 @@ fun ScanScreen(visible: Boolean, found: (List<Pairing>) -> Unit, typeIn: () -> U
         Spacer(Modifier.height(20.dp))
         Box(Modifier.weight(1f).fillMaxWidth().clip(RoundedCornerShape(16.dp))) {
             if (allowed && visible) CodeCamera { text ->
-                val pairings = readPairings(text)
-                if (pairings == null) other = true else found(pairings)
+                val payload = readPairingPayload(text)
+                if (payload == null) other = true else found(payload)
             }
         }
         Row(Modifier.padding(vertical = 16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {

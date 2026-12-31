@@ -68,8 +68,12 @@ fun LockedScreen(canLock: Boolean, unlock: () -> Unit) = Surface(Modifier.fillMa
 @Composable
 fun ComputersScreen(
     computers: List<Computer>,
+    extraHubTargets: List<HubTarget> = emptyList(),
+    statsByName: Map<String, HubStats?> = emptyMap(),
+    hubName: String? = null,
     visible: Boolean,
     open: (Computer) -> Unit,
+    openHub: (HubTarget) -> Unit = {},
     edit: (Computer) -> Unit,
     overview: () -> Unit,
     scan: () -> Unit,
@@ -82,6 +86,7 @@ fun ComputersScreen(
             delay(LOOK_AGAIN_MS)
         }
     }
+    val hasAny = computers.isNotEmpty() || extraHubTargets.isNotEmpty()
     Column(Modifier.safeDrawingPadding().padding(horizontal = 20.dp)) {
         Row(
             Modifier.fillMaxWidth().padding(top = 28.dp, bottom = 20.dp),
@@ -92,11 +97,11 @@ fun ComputersScreen(
                 stringResource(R.string.computers),
                 style = MaterialTheme.typography.headlineLarge,
             )
-            if (computers.isNotEmpty()) {
+            if (hasAny) {
                 OutlinedButton(overview) { Text(stringResource(R.string.overview)) }
             }
         }
-        if (computers.isEmpty()) {
+        if (!hasAny) {
             Column(Modifier.weight(1f)) {
                 Text(stringResource(R.string.no_computers), style = MaterialTheme.typography.titleLarge)
                 Spacer(Modifier.height(8.dp))
@@ -109,7 +114,20 @@ fun ComputersScreen(
         } else {
             LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 items(computers, key = { it.id }) { computer ->
-                    ComputerRow(computer, answers[computer.id], { open(computer) }, { edit(computer) })
+                    ComputerRow(
+                        computer = computer,
+                        answers = answers[computer.id],
+                        stats = statsByName[computer.name.lowercase()],
+                        open = { open(computer) },
+                        edit = { edit(computer) },
+                    )
+                }
+                items(extraHubTargets, key = { "hub:${it.id}" }) { target ->
+                    HubTargetRow(
+                        target = target,
+                        hubName = hubName,
+                        open = { openHub(target) },
+                    )
                 }
             }
         }
@@ -121,7 +139,13 @@ fun ComputersScreen(
 }
 
 @Composable
-private fun ComputerRow(computer: Computer, answers: Boolean?, open: () -> Unit, edit: () -> Unit) = Surface(
+private fun ComputerRow(
+    computer: Computer,
+    answers: Boolean?,
+    stats: HubStats?,
+    open: () -> Unit,
+    edit: () -> Unit,
+) = Surface(
     Modifier.fillMaxWidth(),
     shape = RoundedCornerShape(16.dp),
     color = MaterialTheme.colorScheme.surfaceContainer,
@@ -145,8 +169,52 @@ private fun ComputerRow(computer: Computer, answers: Boolean?, open: () -> Unit,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 style = MaterialTheme.typography.bodyMedium,
             )
+            val statsText = stats?.text.orEmpty()
+            if (statsText.isNotEmpty()) {
+                Text(
+                    statsText,
+                    color = statsColor(stats?.severity),
+                    style = MaterialTheme.typography.labelSmall,
+                )
+            }
         }
         TextButton(edit) { Text(stringResource(R.string.edit)) }
+    }
+}
+
+@Composable
+private fun HubTargetRow(
+    target: HubTarget,
+    hubName: String?,
+    open: () -> Unit,
+) = Surface(
+    Modifier.fillMaxWidth(),
+    shape = RoundedCornerShape(16.dp),
+    color = MaterialTheme.colorScheme.surfaceContainer,
+) {
+    Row(
+        Modifier.clip(RoundedCornerShape(16.dp)).clickable(onClick = open).padding(16.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Monitor(lit = true, Modifier.size(56.dp, 42.dp))
+        Spacer(Modifier.width(16.dp))
+        Column(Modifier.weight(1f)) {
+            Text(target.name, style = MaterialTheme.typography.titleMedium)
+            val via = if (hubName.isNullOrBlank()) target.protocol.uppercase() else "${target.protocol.uppercase()} · via $hubName"
+            Text(
+                via,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                style = MaterialTheme.typography.bodyMedium,
+            )
+            val statsText = target.stats?.text.orEmpty()
+            if (statsText.isNotEmpty()) {
+                Text(
+                    statsText,
+                    color = statsColor(target.stats?.severity),
+                    style = MaterialTheme.typography.labelSmall,
+                )
+            }
+        }
     }
 }
 

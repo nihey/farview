@@ -43,25 +43,46 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.compose.runtime.mutableStateOf
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import org.nihey.farview.LiveSession.State
 import org.nihey.farview.RemoteSession.End
 
-private data class OverviewTarget(val computer: Computer, val monitor: Int) {
-    val key: String get() = "${computer.id}:$monitor"
-    val label: String get() = if (computer.monitors > 1) "${computer.name} (m$monitor)" else computer.name
+private sealed interface OverviewEntry {
+    val key: String
+    data class Direct(val computer: Computer, val monitor: Int) : OverviewEntry {
+        override val key: String get() = "rdp:${computer.id}:$monitor"
+        val label: String get() = if (computer.monitors > 1) "${computer.name} (m$monitor)" else computer.name
+    }
+    data class Relayed(val target: HubTarget) : OverviewEntry {
+        override val key: String get() = "hub:${target.id}"
+    }
 }
 
-/** Live multi-screen grid overseeing every saved computer and monitor at once. */
+/** Live multi-screen grid overseeing every saved computer, monitor, VNC Mac and USB phone. */
 @Composable
 fun OverviewScreen(
     computers: List<Computer>,
+    hubClient: HubClient? = null,
+    extraHubTargets: List<HubTarget> = emptyList(),
+    statsByName: Map<String, HubStats?> = emptyMap(),
     passwordOf: (Computer) -> String?,
     open: (Computer, Int) -> Unit,
+    openHub: (HubTarget) -> Unit = {},
     back: () -> Unit,
 ) = Surface(Modifier.fillMaxSize()) {
-    val targets = remember(computers) {
-        computers.flatMap { computer -> (1..computer.monitors).map { OverviewTarget(computer, it) } }
+    val entries = remember(computers, extraHubTargets) {
+        buildList {
+            for (computer in computers) {
+                for (monitor in 1..computer.monitors) {
+                    add(OverviewEntry.Direct(computer, monitor))
+                }
+            }
+            for (target in extraHubTargets) {
+                add(OverviewEntry.Relayed(target))
+            }
+        }
     }
     Column(Modifier.safeDrawingPadding().padding(horizontal = 12.dp)) {
         Row(
@@ -86,12 +107,22 @@ fun OverviewScreen(
             horizontalArrangement = Arrangement.spacedBy(10.dp),
             contentPadding = PaddingValues(bottom = 16.dp),
         ) {
-            items(targets, key = { it.key }) { target ->
-                OverviewTile(
-                    target = target,
-                    password = remember(target.computer.sealedPassword) { passwordOf(target.computer) },
-                    open = { open(target.computer, target.monitor) },
-                )
+            items(entries, key = { it.key }) { entry ->
+                when (entry) {
+                    is OverviewEntry.Direct -> OverviewTile(
+                        target = entry,
+                        password = remember(entry.computer.sealedPassword) { passwordOf(entry.computer) },
+                        stats = statsByName[entry.computer.name.lowercase()],
+                        open = { open(entry.computer, entry.monitor) },
+                    )
+                    is OverviewEntry.Relayed -> if (hubClient != null) {
+                        HubOverviewTile(
+                            client = hubClient,
+                            target = entry.target,
+                            open = { openHub(entry.target) },
+                        )
+                    }
+                }
             }
         }
     }
@@ -99,8 +130,9 @@ fun OverviewScreen(
 
 @Composable
 private fun OverviewTile(
-    target: OverviewTarget,
+    target: OverviewEntry.Direct,
     password: String?,
+    stats: HubStats?,
     open: () -> Unit,
 ) {
     val scope = rememberCoroutineScope()
@@ -242,6 +274,124 @@ private fun OverviewTile(
                         style = MaterialTheme.typography.bodySmall,
                     )
                 }
+            }
+            val statsText = stats?.text.orEmpty()
+            if (statsText.isNotEmpty()) {
+                Text(
+                    statsText,
+                    Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp),
+                    color = statsColor(stats?.severity),
+                    style = MaterialTheme.typography.labelSmall,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun HubOverviewTile(
+    client: HubClient,
+    target: HubTarget,
+    open: () -> Unit,
+) {
+    var targetFps by remember(target.id) { mutableDoubleStateOf(target.fps ?: DEFAULT_OVERVIEW_FPS) }
+    var liveFps by remember(target.id) { mutableDoubleStateOf(0.0) }
+    var bitmap by remember(target.id) { mutableStateOf<Bitmap?>(null) }
+    var errorText by remember(target.id) { mutableStateOf<String?>(null) }
+    val fpsMeter = remember(target.id) { FpsMeter(windowMs = 4_000L) }
+
+    LaunchedEffect(client, target.id) {
+        while (isActive) {
+            val started = android.os.SystemClock.elapsedRealtime()
+            val result = client.fetchScreen(target.id, monitor = 1, maxW = 540, maxH = 540)
+            result.onSuccess { frame ->
+                bitmap = frame.bitmap
+                errorText = null
+                liveFps = fpsMeter.tick(android.os.SystemClock.elapsedRealtime())
+            }.onFailure { err ->
+                errorText = err.message ?: "Unavailable"
+                liveFps = fpsMeter.fps(android.os.SystemClock.elapsedRealtime())
+            }
+            val elapsed = android.os.SystemClock.elapsedRealtime() - started
+            val gap = (1000.0 / targetFps.coerceAtLeast(0.1)).toLong() - elapsed
+            delay(if (result.isFailure) 3_000L else gap.coerceAtLeast(150L))
+        }
+    }
+
+    val isLive = bitmap != null && errorText == null
+    Surface(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).clickable(onClick = open),
+        shape = RoundedCornerShape(12.dp),
+        color = MaterialTheme.colorScheme.surfaceContainer,
+    ) {
+        Column {
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Box(
+                    Modifier.size(8.dp).clip(CircleShape).background(if (isLive) Lamp else Color(0xFFE8AE44)),
+                )
+                Spacer(Modifier.width(6.dp))
+                Text(
+                    target.name,
+                    Modifier.weight(1f),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    style = MaterialTheme.typography.labelLarge,
+                )
+                TextButton(
+                    { targetFps = stepOverviewFps(targetFps, -1) },
+                    contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp),
+                ) { Text("−") }
+                Text(
+                    "${formatFps(liveFps)}/${formatTargetFps(targetFps)}",
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    style = MaterialTheme.typography.labelSmall,
+                )
+                TextButton(
+                    { targetFps = stepOverviewFps(targetFps, 1) },
+                    contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp),
+                ) { Text("+") }
+            }
+            Box(
+                Modifier.fillMaxWidth().aspectRatio(16f / 10f).background(Color.Black),
+                contentAlignment = Alignment.Center,
+            ) {
+                val current = bitmap
+                if (current != null && errorText == null) {
+                    AndroidView(
+                        factory = { ctx ->
+                            ImageView(ctx).apply { scaleType = ImageView.ScaleType.FIT_CENTER }
+                        },
+                        modifier = Modifier.fillMaxSize(),
+                        update = { view ->
+                            view.setImageBitmap(current)
+                            view.invalidate()
+                        },
+                    )
+                } else {
+                    Text(
+                        errorText ?: stringResource(R.string.looking),
+                        Modifier.padding(12.dp),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        textAlign = TextAlign.Center,
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                }
+            }
+            val statsText = target.stats?.text.orEmpty()
+            if (statsText.isNotEmpty()) {
+                Text(
+                    statsText,
+                    Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp),
+                    color = statsColor(target.stats?.severity),
+                    style = MaterialTheme.typography.labelSmall,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
             }
         }
     }
