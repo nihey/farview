@@ -12,6 +12,7 @@ farview office -f    # open it in full screen
 farview office -m 2  # open its second monitor
 farview office --pair   # show a code that adds it to the phone app
 farview --overview   # oversee all computers and USB phones in one live window
+farview --stats      # show CPU, RAM, swap, temperature and disk across all machines
 
 farview office click 640 400 type "Good morning" look screen.png    # for agents and scripts
 farview --overview all.png                                          # one PNG of all allowed screens
@@ -94,7 +95,9 @@ reach over SSH (with key-based login, so `ssh` does not prompt for a password):
 Live phone windows and `farview --overview` use Python's `tkinter` (`sudo apt install python3-tk`)
 and `ffmpeg` (optional, recommended for smooth H.264 Android video and fast scaling). Each window
 shows live FPS per device and lets you tune target FPS with `-` / `+`, via `--fps`, or per device
-with `"fps"` in `machines.json`.
+with `"fps"` in `machines.json`. Overview tiles default to low overseeing FPS (`0.5` fps), skip
+unchanged frames to save CPU, and show live CPU, RAM, swap, temperature and disk usage (colored
+amber/red when a machine runs hot or low on memory/disk).
 
 ### 2. List them
 

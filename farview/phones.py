@@ -131,7 +131,7 @@ async def run(serial):
             scale = max_dim / max(orig_w, orig_h)
             img = img.resize(
                 (max(1, int(round(orig_w * scale))), max(1, int(round(orig_h * scale)))),
-                Image.Resampling.LANCZOS,
+                Image.Resampling.BILINEAR,
             )
         out = io.BytesIO()
         img.save(out, format="PNG", compress_level=1)
@@ -490,6 +490,8 @@ def android_stream_argv(machine: dict, serial: str) -> list[str]:
         "exec-out",
         "screenrecord",
         "--output-format=h264",
+        "--bit-rate",
+        "2000000",
         "--time-limit=180",
         "-",
     ]

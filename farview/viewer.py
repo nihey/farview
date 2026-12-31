@@ -46,6 +46,7 @@ from .phones import (
 )
 from .screen import Screen
 from .session import library_path
+from .stats import MachineStats, StatsStream, format_stats, stats_severity
 from .vnc import VncSession
 
 BG = "#121418"
@@ -56,10 +57,11 @@ FG = "#eef1f7"
 MUTED = "#9aa4b8"
 GREEN = "#4ad280"
 AMBER = "#e8ae44"
+RED = "#f87171"
 
-FPS_STEPS = (0.5, 1.0, 2.0, 5.0, 10.0, 15.0, 30.0, 60.0)
+FPS_STEPS = (0.2, 0.5, 1.0, 2.0, 5.0, 10.0, 15.0, 30.0, 60.0)
 DEFAULT_PHONE_FPS = {"android": 30.0, "ios": 2.0}
-DEFAULT_OVERVIEW_FPS = {"rdp": 2.0, "android": 2.0, "ios": 1.5}
+DEFAULT_OVERVIEW_FPS = {"rdp": 0.5, "vnc": 0.5, "android": 0.5, "ios": 0.5}
 
 
 class FpsMeter:
@@ -421,6 +423,8 @@ class PhoneWindow:
                         "-hide_banner",
                         "-loglevel",
                         "error",
+                        "-threads",
+                        "1",
                         "-probesize",
                         "32",
                         "-analyzeduration",
@@ -699,8 +703,21 @@ class OverviewWindow:
         self.tile_meters: dict[int, FpsMeter] = {}
         self.tile_target_fps: dict[int, float] = {}
         self.tile_fps_vars: dict[int, object] = {}
+        self.machine_stats: dict[str, MachineStats] = {}
+        self.tile_stats_labels: dict[int, tuple] = {}
         self.closers: list[Callable[[], None]] = []
         self.closers_lock = threading.Lock()
+
+        seen_machines: set[str] = set()
+        for machine, _ in self.targets:
+            mid = machine["id"]
+            if mid not in seen_machines:
+                seen_machines.add(mid)
+                stream = StatsStream(
+                    machine,
+                    on_stats=lambda st, m_id=mid: self._on_machine_stats(m_id, st),
+                )
+                self._add_closer(stream.close)
 
         for idx, (machine, monitor) in enumerate(self.targets):
             col, row = idx % cols, idx // cols
@@ -753,19 +770,36 @@ class OverviewWindow:
             badge = self.tk.Label(hdr, textvariable=fps_var, bg=HEADER_BG, fg=MUTED, padx=6)
             badge.pack(side="right")
 
+            stats_var = self.tk.StringVar(value="")
+            stats_bar = self.tk.Label(
+                card,
+                textvariable=stats_var,
+                bg=HEADER_BG,
+                fg=MUTED,
+                font=("TkDefaultFont", 8),
+                anchor="w",
+                padx=8,
+                pady=2,
+            )
+            stats_bar.pack(fill="x", side="bottom")
+            self.tile_stats_labels[idx] = (machine["id"], stats_var, stats_bar)
+
             body = self.tk.Label(
                 card, bg=CARD_BG, fg=MUTED, text="Connecting...", cursor="hand2", wraplength=280
             )
             body.pack(fill="both", expand=True)
 
             opener = lambda _e, m=machine, mon=monitor: self._open_target(m, mon)
-            for widget in (card, hdr, dot, title, badge, body):
+            for widget in (card, hdr, dot, title, badge, stats_bar, body):
                 widget.bind("<Button-1>", opener)
 
             self.tile_widgets[idx] = (dot, body)
             threading.Thread(
                 target=self._tile_worker, args=(idx, machine, monitor), daemon=True
             ).start()
+
+    def _on_machine_stats(self, machine_id: str, stats: MachineStats) -> None:
+        self.machine_stats[machine_id] = stats
 
     def _tile_badge(self, idx: int, protocol: str) -> str:
         actual = format_fps(self.tile_meters[idx].fps())
@@ -845,6 +879,8 @@ class OverviewWindow:
 
     def _vnc_tile_worker(self, idx: int, machine: dict) -> None:
         session: VncSession | None = None
+        last_box: tuple[int, int] | None = None
+        rendered = False
         while not self.stop_event.is_set():
             started = time.monotonic()
             try:
@@ -853,15 +889,19 @@ class OverviewWindow:
                         session.close()
                     session = VncSession(machine)
                     self._add_closer(session.close)
-                session.update()
-                if session.has_frame:
-                    box_w, box_h = self._tile_box(idx)
-                    frame = session.frame_png(box_w, box_h)
+                    rendered = False
+                changed = session.update()
+                box = self._tile_box(idx)
+                if session.has_frame and (changed or not rendered or box != last_box):
+                    frame = session.frame_png(*box)
                     self._update_tile(idx, True, ppm=frame)
+                    last_box = box
+                    rendered = True
             except FarviewError as error:
                 if session is not None:
                     session.close()
                     session = None
+                    rendered = False
                 self._update_tile(idx, False, text=str(error))
                 self.stop_event.wait(5.0)
                 continue
@@ -887,6 +927,8 @@ class OverviewWindow:
             return
 
         screen: Screen | None = None
+        last_painted = -1.0
+        last_box: tuple[int, int] | None = None
         while not self.stop_event.is_set():
             started = time.monotonic()
             try:
@@ -895,13 +937,19 @@ class OverviewWindow:
                         screen.close()
                     screen = Screen(monitor_of(machine, monitor), fingerprint)
                     self._add_closer(screen.close)
-                box_w, box_h = self._tile_box(idx)
-                frame = _rdp_frame(screen, box_w, box_h)
-                self._update_tile(idx, True, ppm=frame)
+                    last_painted = -1.0
+                box = self._tile_box(idx)
+                painted = screen.session.painted_at
+                if painted != last_painted or box != last_box:
+                    frame = _rdp_frame(screen, *box)
+                    self._update_tile(idx, True, ppm=frame)
+                    last_painted = painted
+                    last_box = box
             except FarviewError as error:
                 if screen is not None:
                     screen.close()
                     screen = None
+                    last_painted = -1.0
                 self._update_tile(idx, False, text=str(error))
                 self.stop_event.wait(5.0)
                 continue
@@ -929,6 +977,8 @@ class OverviewWindow:
                     "-hide_banner",
                     "-loglevel",
                     "error",
+                    "-threads",
+                    "1",
                     "-probesize",
                     "32",
                     "-analyzeduration",
@@ -1048,7 +1098,15 @@ class OverviewWindow:
         if not self.stop_event.is_set():
             for idx, (machine, _) in enumerate(self.targets):
                 self.tile_fps_vars[idx].set(self._tile_badge(idx, machine["protocol"]))
-            self.root.after(400, self._heartbeat)
+                mid, stats_var, stats_bar = self.tile_stats_labels[idx]
+                st = self.machine_stats.get(mid)
+                if st is not None:
+                    stats_var.set(format_stats(st))
+                    sev = stats_severity(st)
+                    stats_bar.configure(
+                        fg=RED if sev == "hot" else (AMBER if sev == "warm" else MUTED)
+                    )
+            self.root.after(1000, self._heartbeat)
 
 
 def main(argv: list[str] | None = None) -> None:

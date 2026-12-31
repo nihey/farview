@@ -51,6 +51,18 @@ WINDOW_DEFAULTS = {
 }
 
 
+def list_stats(machines: list[dict]) -> None:
+    from farview.stats import format_stats, sample_once
+
+    with ThreadPoolExecutor(max_workers=min(8, max(1, len(machines)))) as pool:
+        results = list(pool.map(sample_once, machines))
+    id_width = max((len(machine["id"]) for machine in machines), default=0)
+    name_width = max((len(machine["name"]) for machine in machines), default=0)
+    for machine, stats in zip(machines, results):
+        summary = format_stats(stats) if stats else "unavailable"
+        print(f"{machine['id']:<{id_width}}  {machine['name']:<{name_width}}  {summary}")
+
+
 def list_machines(machines: list[dict]) -> None:
     with ThreadPoolExecutor() as pool:
         reachable = list(pool.map(is_reachable, machines))
@@ -307,6 +319,11 @@ def main() -> None:
         type=float,
         help="target frames per second for phone and overview windows (0.1 to 60)",
     )
+    parser.add_argument(
+        "--stats",
+        action="store_true",
+        help="show CPU, RAM, swap, temperature and disk usage across all machines",
+    )
     parser.add_argument("--mcp", action="store_true", help="serve agents that speak MCP")
     # Apart from the options, so that a text to type may look like one.
     options, words = agents.split(sys.argv[1:])
@@ -314,6 +331,10 @@ def main() -> None:
 
     if arguments.fps is not None and not 0 < arguments.fps <= 60:
         raise FarviewError("--fps must be a number between 0 and 60.")
+
+    if arguments.stats:
+        list_stats(load_machines())
+        return
 
     if arguments.mcp:
         from farview import mcp

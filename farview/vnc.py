@@ -10,9 +10,12 @@ from __future__ import annotations
 import ctypes
 import ctypes.util
 import hashlib
+import io
 import os
+import shutil
 import socket
 import struct
+import subprocess
 import zlib
 
 from .imaging import encode_png, fit_inside
@@ -274,6 +277,54 @@ class VncSession:
     def frame_png(self, max_w: int, max_h: int) -> bytes:
         """Returns the current framebuffer scaled to fit (max_w, max_h) as a PNG."""
         tw, th = fit_inside(self.width, self.height, max_w, max_h)
+        # Fast C paths first so overview tiles stay near 0% CPU.
+        try:
+            from PIL import Image
+
+            img = Image.frombuffer(
+                "RGBX", (self.width, self.height), self.pixels, "raw", "RGBX", 0, 1
+            )
+            img = img.convert("RGB")
+            if (tw, th) != (self.width, self.height):
+                img = img.resize((tw, th), Image.Resampling.BILINEAR)
+            buf = io.BytesIO()
+            img.save(buf, format="PNG", compress_level=1)
+            return buf.getvalue()
+        except Exception:
+            pass
+
+        ffmpeg = shutil.which("ffmpeg")
+        if ffmpeg and self.width * self.height > 65536:
+            res = subprocess.run(
+                [
+                    ffmpeg,
+                    "-hide_banner",
+                    "-loglevel",
+                    "error",
+                    "-threads",
+                    "1",
+                    "-f",
+                    "rawvideo",
+                    "-pix_fmt",
+                    "rgb0",
+                    "-s",
+                    f"{self.width}x{self.height}",
+                    "-i",
+                    "-",
+                    "-vf",
+                    f"scale={tw}:{th}:flags=bilinear",
+                    "-f",
+                    "rawvideo",
+                    "-pix_fmt",
+                    "rgb24",
+                    "-",
+                ],
+                input=bytes(self.pixels),
+                capture_output=True,
+            )
+            if res.returncode == 0 and len(res.stdout) == tw * th * 3:
+                return encode_png(res.stdout, tw, th)
+
         src_stride = self.width * 4
         out = bytearray(tw * th * 3)
         pix = self.pixels

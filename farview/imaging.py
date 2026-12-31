@@ -307,7 +307,18 @@ def decode_png_rgb(
             filters.append(f"crop={w}:{h}:{x}:{y}")
         if (tw, th) != (cw, ch):
             filters.append(f"scale={tw}:{th}:flags=lanczos")
-        command = [ffmpeg, "-hide_banner", "-loglevel", "error", "-f", "png_pipe", "-i", "-"]
+        command = [
+            ffmpeg,
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-threads",
+            "1",
+            "-f",
+            "png_pipe",
+            "-i",
+            "-",
+        ]
         if filters:
             command += ["-vf", ",".join(filters)]
         command += ["-f", "rawvideo", "-pix_fmt", "rgb24", "-"]

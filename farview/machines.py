@@ -65,6 +65,15 @@ def load_machines() -> list[dict]:
             raise FarviewError(f'{label}: "id" may only have lowercase letters, digits and dashes.')
         if protocol not in ALL_PROTOCOLS:
             raise FarviewError(f'{label}: "protocol" must be "rdp", "vnc", "android" or "ios".')
+        if "ssh" in machine and machine["ssh"] is not None:
+            ssh_target = machine["ssh"]
+            if (
+                not isinstance(ssh_target, str)
+                or not ssh_target
+                or ssh_target.startswith("-")
+                or any(ch.isspace() or ord(ch) < 32 for ch in ssh_target)
+            ):
+                raise FarviewError(f'{label}: "ssh" has an invalid value.')
         if "fps" in machine and machine["fps"] is not None:
             fps = machine["fps"]
             if not isinstance(fps, (int, float)) or isinstance(fps, bool) or not 0 < fps <= MAX_FPS:
